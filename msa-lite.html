@@ -47,12 +47,29 @@ label{display:block;font-size:12px;color:var(--muted);margin:8px 0 3px}
 hr{border:0;border-top:1px solid var(--line);margin:12px 0}
 
 #app{display:grid;grid-template-rows:auto 1fr;height:100%}
-#bar{display:flex;gap:8px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line);
-     background:var(--panel);flex-wrap:wrap}
-#bar h1{font-size:15px;margin:0 10px 0 0;font-weight:700;letter-spacing:-.2px;white-space:nowrap}
-#bar h1 span{color:var(--muted);font-weight:400;font-size:12px}
+#bar{display:flex;gap:6px;align-items:center;padding:7px 12px;border-bottom:1px solid var(--line);
+     background:var(--panel);flex-wrap:wrap;row-gap:6px}
+#bar h1{font-size:15px;margin:0 6px 0 0;font-weight:700;letter-spacing:-.2px;white-space:nowrap}
+#bar h1 span{color:var(--muted);font-weight:400;font-size:11px;text-transform:uppercase;
+             letter-spacing:.06em;border:1px solid var(--line);border-radius:4px;padding:1px 5px;
+             margin-left:4px;vertical-align:2px}
+.sep{width:1px;height:20px;background:var(--line);margin:0 3px}
 .spacer{flex:1}
+/* keyboard focus must always be visible — the tool has to be usable without a mouse */
+button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible,
+summary:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+button{transition:border-color .12s,background .12s,filter .12s}
 #main{display:grid;grid-template-columns:290px 1fr;min-height:0}
+/* on narrow screens give the alignment the room instead of the controls */
+@media (max-width:900px){
+  #main{grid-template-columns:232px 1fr}
+  #side{padding:8px 9px 40px}
+  .sgrp select{max-width:150px}
+}
+@media (max-width:640px){
+  #main{grid-template-columns:1fr;grid-template-rows:auto 1fr}
+  #side{max-height:38vh;border-right:0;border-bottom:1px solid var(--line)}
+}
 #side{border-right:1px solid var(--line);overflow-y:auto;padding:10px 12px 40px;background:var(--panel)}
 #stage{display:flex;flex-direction:column;min-width:0;min-height:0}
 #viewport{flex:1;overflow:auto;min-height:0;position:relative}
@@ -88,12 +105,35 @@ hr{border:0;border-top:1px solid var(--line);margin:12px 0}
 .legend{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:11px;color:var(--muted);margin-top:6px}
 .legend i{width:11px;height:11px;border-radius:2px;display:inline-block;vertical-align:-1px;margin-right:3px}
 .grad{height:10px;border-radius:3px;border:1px solid var(--line)}
-#struct{border-top:1px solid var(--line);background:var(--panel);display:none}
-#struct.on{display:block}
-#sview{width:100%;height:300px;position:relative;background:var(--bg)}
-.tabs{display:flex;gap:2px;padding:6px 10px 0}
-.tabs button{border-radius:6px 6px 0 0;border-bottom-color:transparent}
-.tabs button.on{background:var(--bg);border-bottom-color:var(--bg);font-weight:600}
+#struct{border-top:1px solid var(--line);background:var(--panel);display:none;flex:none}
+#struct.on{display:flex;flex-direction:column;min-height:0}
+#sview{width:100%;height:360px;position:relative;background:var(--bg);
+       border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+#struct.tall #sview{height:min(62vh,620px)}
+/* structure toolbar: labelled groups that wrap as whole units instead of splitting */
+.sbar{display:flex;gap:11px;align-items:flex-end;padding:8px 10px;flex-wrap:wrap;row-gap:8px}
+/* push the window controls right without a spacer element, which would wrap onto its own row */
+.sbar .spacer{display:none}
+.sbar .sgrp:last-child{margin-left:auto}
+/* selects shrink rather than forcing the toolbar onto a second row */
+.sbar .sgrp{flex:0 1 auto}
+.sbar select{min-width:0}
+.sgrp{display:flex;flex-direction:column;gap:3px;min-width:0}
+.sgrp>span{font-size:10px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);font-weight:600}
+.sgrp>div{display:flex;gap:5px;align-items:center}
+.sgrp select{max-width:178px;text-overflow:ellipsis}
+#sinfo{padding:8px 10px;min-height:20px}
+/* result chips — numbers stay scannable instead of buried in a sentence */
+.chips{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:5px}
+.chip{display:inline-flex;flex-direction:column;border:1px solid var(--line);border-radius:7px;
+      padding:3px 9px;background:var(--bg);line-height:1.25}
+.chip b{font-size:13px;font-variant-numeric:tabular-nums}
+.chip i{font-size:9.5px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);font-style:normal}
+.chip.good b{color:var(--ok)} .chip.warn b{color:var(--warn)}
+.pair{font-size:12.5px;margin-bottom:6px}
+.pair b{font-weight:600}
+.vs{color:var(--muted);margin:0 5px}
+.sempty{padding:14px 10px;color:var(--muted);font-size:12.5px;line-height:1.5}
 .note{font-size:11px;color:var(--muted);line-height:1.4;margin:6px 0 0}
 .kbd{font-family:var(--mono);font-size:11px;background:var(--panel);border:1px solid var(--line);
      border-radius:4px;padding:0 4px}
@@ -105,19 +145,21 @@ table.dt th{color:var(--muted);font-weight:600}
 
 <div id="app">
   <div id="bar">
-    <h1>MSA Workbench <span>Lite</span></h1>
+    <h1>MSA Workbench<span>Lite</span></h1>
     <button id="bLoad">Load data…</button>
     <button id="bExample">Example</button>
-    <span class="pill" id="pAlpha">no data</span>
+    <span class="sep"></span>
     <select id="engine" title="Alignment engine">
       <option value="progressive">Progressive (built-in)</option>
       <option value="asis">Use as-is (pre-aligned)</option>
     </select>
     <button id="bAlign" class="primary">Align</button>
+    <span class="pill" id="pAlpha">no data</span>
     <div class="spacer"></div>
     <button id="bStruct">3D structure</button>
     <button id="bExport">Export…</button>
-    <button id="bTheme" title="Toggle theme">◐</button>
+    <span class="sep"></span>
+    <button id="bTheme" title="Switch between light and dark">◐</button>
   </div>
 
   <div id="main">
@@ -125,24 +167,43 @@ table.dt th{color:var(--muted);font-weight:600}
     <div id="stage">
       <div id="viewport"><svg id="msa" xmlns="http://www.w3.org/2000/svg"></svg></div>
       <div id="struct">
-        <div class="tabs">
-          <b style="padding:5px 8px;font-size:12px">Structure</b>
-          <select id="sRow" style="max-width:190px" title="Sequence to fetch a structure for"></select>
-          <button id="sFold" class="primary">Get structure</button>
-          <span style="width:12px"></span>
-          <select id="sRow2" style="max-width:190px" title="Second sequence to compare against"></select>
-          <button id="sCompare" title="Superpose the two structures using your shared alignment columns">Compare</button>
+        <div class="sbar">
+          <div class="sgrp">
+            <span>Show structure for</span>
+            <div>
+              <select id="sRow" title="Sequence to fetch or predict a structure for"></select>
+              <button id="sFold" class="primary">Get structure</button>
+            </div>
+          </div>
+          <div class="sgrp">
+            <span>Compare with</span>
+            <div>
+              <select id="sRow2" title="Second sequence to superpose against the first"></select>
+              <button id="sCompare" title="Superpose both structures using the alignment columns they share">Superpose</button>
+            </div>
+          </div>
+          <div class="sgrp">
+            <span>Colour by</span>
+            <div>
+              <select id="sColor">
+                <option value="conservation">Conservation</option>
+                <option value="plddt">Model confidence (pLDDT)</option>
+                <option value="deviation">Backbone deviation</option>
+                <option value="chain">Plain</option>
+              </select>
+            </div>
+          </div>
           <div class="spacer"></div>
-          <select id="sColor">
-            <option value="conservation">Colour: conservation</option>
-            <option value="plddt">Colour: pLDDT confidence</option>
-            <option value="deviation">Colour: backbone deviation</option>
-            <option value="chain">Colour: plain</option>
-          </select>
-          <button id="sClose">✕</button>
+          <div class="sgrp">
+            <span>&nbsp;</span>
+            <div>
+              <button id="sBig" title="Toggle a larger 3D view">⤢</button>
+              <button id="sClose" title="Close the structure panel">✕</button>
+            </div>
+          </div>
         </div>
         <div id="sview"></div>
-        <div id="sinfo" class="note" style="padding:6px 10px"></div>
+        <div id="sinfo"></div>
       </div>
       <div id="status">Ready. Load sequences to begin — paste FASTA, drop a file, or click Example.</div>
     </div>
@@ -1528,12 +1589,23 @@ async function showStructure(){
     VIEWER.addModel(res.pdbText,"pdb");
     applyStructureColor();
     VIEWER.zoomTo(); VIEWER.render();
-    const prov = res.source==="afdb"
-      ? `AlphaFold DB — ${res.meta.id}${res.meta.mean?`, mean pLDDT ${fmt(res.meta.mean,1)}`:""} (CC-BY-4.0)`
-      : `ESMFold v1 prediction — single-sequence, no MSA. Lower confidence than AlphaFold for shallow families. (ESM Atlas, CC-BY-4.0)`;
-    info.innerHTML = `<b>${esc(S.rows[row].id)}</b> — ${esc(prov)}`+
-      (offset? ` · numbering offset ${offset}`:"")+
-      ` · click a column in the alignment to highlight that residue.`;
+    const afdb = res.source==="afdb";
+    info.innerHTML =
+      `<div class="pair"><b>${esc(S.rows[row].id.slice(0,44))}</b></div>`+
+      `<div class="chips">`+
+        `<span class="chip"><b>${afdb?esc(res.meta.id||"AlphaFold"):"ESMFold v1"}</b>`+
+          `<i>${afdb?"AlphaFold DB · precomputed":"predicted on demand"}</i></span>`+
+        (afdb&&res.meta.mean!=null
+          ? `<span class="chip ${res.meta.mean>=70?'good':'warn'}"><b>${fmt(res.meta.mean,1)}</b><i>mean pLDDT</i></span>`:``)+
+        `<span class="chip"><b>${S.map.seqLen(row)}</b><i>residues</i></span>`+
+        (offset?`<span class="chip"><b>+${offset}</b><i>numbering offset</i></span>`:``)+
+      `</div>`+
+      `<div class="note">`+
+        (afdb ? `Precomputed AlphaFold model, reused as-is.`
+              : `<b>Single-sequence prediction with no MSA</b> — genuinely less reliable than AlphaFold `+
+                `for families with few homologues. Read the confidence colouring before trusting it.`)+
+        ` Click any column in the alignment to highlight that residue. `+
+        `<span style="opacity:.75">Data ${afdb?"AlphaFold DB":"ESM Atlas"}, CC-BY-4.0.</span></div>`;
   }catch(e){
     log("⚠ "+e.message);
   }finally{ $("#sFold").disabled=false; }
@@ -1633,14 +1705,20 @@ async function compareStructures(){
     applyStructureColor();
     VIEWER.zoomTo(); VIEWER.render();
 
+    const pid = S.pim ? fmt(S.pim[rowA][rowB],1)+"%" : "–";
     info.innerHTML =
-      `<b>${esc(S.rows[rowA].id.slice(0,28))}</b> vs <b>${esc(S.rows[rowB].id.slice(0,28))}</b> — `+
-      `<b>RMSD ${fmt(sup.rmsd,2)} Å</b> over ${sup.pairs} column-matched Cα pairs · `+
-      `<b>TM-score ${fmt(tm,3)}</b> (${tmVerdict(tm)}) `+
-      (excluded?`· ${excluded} residues excluded, pLDDT &lt; ${CUT} `:``)+
-      `<br><span class="note">RMSD is measured over exactly the columns your alignment pairs up. `+
-      `TM-score &gt; 0.5 means the same fold; ~0.17 is what two random structures score. `+
-      `Switch colouring to <b>backbone deviation</b> to see where they disagree.</span>`;
+      `<div class="pair"><b>${esc(S.rows[rowA].id.slice(0,30))}</b>`+
+      `<span class="vs">vs</span><b>${esc(S.rows[rowB].id.slice(0,30))}</b></div>`+
+      `<div class="chips">`+
+        `<span class="chip"><b>${fmt(sup.rmsd,2)} Å</b><i>RMSD</i></span>`+
+        `<span class="chip ${tm>=0.5?'good':'warn'}"><b>${fmt(tm,3)}</b><i>TM-score · ${tmVerdict(tm)}</i></span>`+
+        `<span class="chip"><b>${sup.pairs}</b><i>Cα pairs matched</i></span>`+
+        `<span class="chip"><b>${pid}</b><i>sequence identity</i></span>`+
+        (excluded?`<span class="chip"><b>${excluded}</b><i>excluded · pLDDT &lt; ${CUT}</i></span>`:``)+
+      `</div>`+
+      `<div class="note">RMSD is measured over exactly the columns your alignment pairs up — not a `+
+      `best-fit of the algorithm's choosing. TM-score &gt; 0.5 means the same fold; ~0.17 is what two `+
+      `random structures score. Colour by <b>backbone deviation</b> to see where they disagree.</div>`;
   }catch(e){
     log("⚠ "+e.message);
   }finally{ $("#sCompare").disabled=false; }
@@ -1892,7 +1970,7 @@ function refreshStructRows(){
   // a new alignment invalidates any loaded structures and their superposition
   S.structure=null; S.structure2=null; S.compare=null;
   if(VIEWER){ VIEWER.clear(); VIEWER.render(); }
-  $("#sinfo").textContent="";
+  $("#sinfo").innerHTML = typeof STRUCT_HELP!=="undefined" ? STRUCT_HELP : "";
 }
 
 /* ---------- events ---------- */
@@ -1937,12 +2015,26 @@ $("#bTheme").onclick=()=>{
   document.documentElement.setAttribute("data-theme",next);
   render();
 };
+const STRUCT_HELP=`<div class="sempty">
+  <b>Get a 3D structure for any protein in your alignment.</b><br>
+  If the sequence is a known protein it loads its <b>AlphaFold</b> model instantly; otherwise it is
+  folded on demand with <b>ESMFold</b> (up to 400 aa). Colour it by the conservation computed from
+  <i>your</i> alignment, then pick a second sequence and press <b>Superpose</b> to overlay the two
+  and get an RMSD measured over the columns they share, plus a TM-score.<br>
+  <span style="opacity:.75">Click any column in the alignment to highlight that residue on the model.</span>
+</div>`;
 $("#bStruct").onclick=()=>{
   if(!S.rows.length){ setStatus("Load sequences first.","err"); return; }
-  if(!S.alpha.isProt){ setStatus("Structure prediction applies to protein sequences.","err"); return; }
-  $("#struct").classList.toggle("on");
+  if(!S.alpha.isProt){ setStatus("3D structures apply to protein sequences, not nucleotides.","err"); return; }
+  const on=$("#struct").classList.toggle("on");
+  if(on && !S.structure && !$("#sinfo").textContent.trim()) $("#sinfo").innerHTML=STRUCT_HELP;
 };
 $("#sClose").onclick=()=>$("#struct").classList.remove("on");
+$("#sBig").onclick=()=>{
+  $("#struct").classList.toggle("tall");
+  // 3Dmol needs to be told the canvas changed size or it renders into a stale viewport
+  if(VIEWER) setTimeout(()=>{ VIEWER.resize(); VIEWER.render(); },60);
+};
 $("#sRow").onchange=e=>{ STRUCT_ROW=+e.target.value; };
 $("#sRow2").onchange=e=>{ STRUCT_ROW2=+e.target.value; };
 $("#sColor").onchange=()=>applyStructureColor();
