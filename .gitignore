@@ -1,0 +1,24 @@
+# dependencies & build output
+node_modules/
+app/dist/
+_site/
+
+# vendored WebAssembly — regenerate with `npm run vendor:biowasm`
+app/public/vendor/
+
+# editor / OS noise
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log
+npm-debug.log*
+
+# local env
+.env
+.env.local
+
+# alignment/figure exports downloaded during use (not project source)
+/globins.*
+/globins_*
+*.msaproj.json

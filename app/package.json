@@ -1,0 +1,27 @@
+{
+  "name": "msa-alignment-workbench",
+  "version": "0.1.0",
+  "description": "Browser-based multiple sequence alignment workbench — align, curate, annotate, analyse, fold and superpose structures, export journal-ready figures. Static, no backend.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "vendor:biowasm": "node scripts/fetch-biowasm.mjs"
+  },
+  "dependencies": {
+    "@biowasm/aioli": "^3.2.1",
+    "biomsa": "^0.3.3",
+    "jspdf": "^3.0.1",
+    "molstar": "^5.11.0",
+    "svg2pdf.js": "^2.5.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.3",
+    "vite": "^5.4.10",
+    "vitest": "^2.1.4"
+  }
+}
