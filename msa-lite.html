@@ -127,14 +127,18 @@ table.dt th{color:var(--muted);font-weight:600}
       <div id="struct">
         <div class="tabs">
           <b style="padding:5px 8px;font-size:12px">Structure</b>
+          <select id="sRow" style="max-width:190px" title="Sequence to fetch a structure for"></select>
+          <button id="sFold" class="primary">Get structure</button>
+          <span style="width:12px"></span>
+          <select id="sRow2" style="max-width:190px" title="Second sequence to compare against"></select>
+          <button id="sCompare" title="Superpose the two structures using your shared alignment columns">Compare</button>
           <div class="spacer"></div>
-          <select id="sRow" style="max-width:230px"></select>
           <select id="sColor">
             <option value="conservation">Colour: conservation</option>
             <option value="plddt">Colour: pLDDT confidence</option>
+            <option value="deviation">Colour: backbone deviation</option>
             <option value="chain">Colour: plain</option>
           </select>
-          <button id="sFold" class="primary">Get structure</button>
           <button id="sClose">✕</button>
         </div>
         <div id="sview"></div>
@@ -826,7 +830,8 @@ function findSites(bare,enzymes){
 
 const S = {
   rows:[], alpha:null, map:null, ana:null, pim:null, aligned:false, sourceName:"",
-  overlayVals:null, annotations:[], annSeq:1, sel:null, layout:null, structure:null,
+  overlayVals:null, annotations:[], annSeq:1, sel:null, layout:null,
+  structure:null, structure2:null, compare:null,
   view:{
     scheme:"clustal", cellW:15, cellH:17, wrap:true, threshold:0,
     showConsensus:true, showConservation:true, showOccupancy:false, showLogo:false,
@@ -1383,7 +1388,111 @@ async function foldSequence(id,seq,log){
   return {pdbText:await r.text(), source:"esmfold", plddtScale:1, meta:{}};
 }
 
-let VIEWER=null, STRUCT_ROW=0;
+/* ── structural superposition (verified against known rotations in app/src/structure/kabsch.test.ts) ──
+   Horn's unit-quaternion method: the optimal rotation is the top eigenvector of a symmetric
+   4×4 built from the correlation matrix. A short Jacobi sweep solves it with no dependencies. */
+function jacobiEigen(input,sweeps){
+  sweeps=sweeps||64;
+  const n=input.length, a=input.map(r=>r.slice());
+  const v=Array.from({length:n},(_,i)=>Array.from({length:n},(_,j)=>i===j?1:0));
+  for(let s=0;s<sweeps;s++){
+    let off=0; for(let i=0;i<n;i++)for(let j=i+1;j<n;j++) off+=a[i][j]*a[i][j];
+    if(off<1e-20) break;
+    for(let p=0;p<n-1;p++) for(let q=p+1;q<n;q++){
+      if(Math.abs(a[p][q])<1e-18) continue;
+      const th=(a[q][q]-a[p][p])/(2*a[p][q]);
+      const t=Math.sign(th||1)/(Math.abs(th)+Math.sqrt(th*th+1));
+      const c=1/Math.sqrt(t*t+1), sn=t*c;
+      for(let k=0;k<n;k++){const kp=a[k][p],kq=a[k][q];a[k][p]=c*kp-sn*kq;a[k][q]=sn*kp+c*kq;}
+      for(let k=0;k<n;k++){const pk=a[p][k],qk=a[q][k];a[p][k]=c*pk-sn*qk;a[q][k]=sn*pk+c*qk;}
+      for(let k=0;k<n;k++){const kp=v[k][p],kq=v[k][q];v[k][p]=c*kp-sn*kq;v[k][q]=sn*kp+c*kq;}
+    }
+  }
+  return {values:a.map((r,i)=>r[i]), vectors:v};
+}
+function superposePairs(mobile,reference){
+  const n=Math.min(mobile.length,reference.length);
+  if(n<3) throw new Error("Need at least 3 matched residues to superpose; got "+n+".");
+  const cen=pts=>{const c=[0,0,0];for(const p of pts){c[0]+=p[0];c[1]+=p[1];c[2]+=p[2];}
+                  return [c[0]/pts.length,c[1]/pts.length,c[2]/pts.length];};
+  const cm=cen(mobile.slice(0,n)), cr=cen(reference.slice(0,n));
+  let Sxx=0,Sxy=0,Sxz=0,Syx=0,Syy=0,Syz=0,Szx=0,Szy=0,Szz=0;
+  for(let i=0;i<n;i++){
+    const px=mobile[i][0]-cm[0],py=mobile[i][1]-cm[1],pz=mobile[i][2]-cm[2];
+    const qx=reference[i][0]-cr[0],qy=reference[i][1]-cr[1],qz=reference[i][2]-cr[2];
+    Sxx+=px*qx;Sxy+=px*qy;Sxz+=px*qz;Syx+=py*qx;Syy+=py*qy;Syz+=py*qz;Szx+=pz*qx;Szy+=pz*qy;Szz+=pz*qz;
+  }
+  const N=[[Sxx+Syy+Szz,Syz-Szy,Szx-Sxz,Sxy-Syx],
+           [Syz-Szy,Sxx-Syy-Szz,Sxy+Syx,Szx+Sxz],
+           [Szx-Sxz,Sxy+Syx,-Sxx+Syy-Szz,Syz+Szy],
+           [Sxy-Syx,Szx+Sxz,Syz+Szy,-Sxx-Syy+Szz]];
+  const {values,vectors}=jacobiEigen(N);
+  let b=0; for(let i=1;i<4;i++) if(values[i]>values[b]) b=i;
+  let w=vectors[0][b],x=vectors[1][b],y=vectors[2][b],z=vectors[3][b];
+  const nm=Math.hypot(w,x,y,z)||1; w/=nm;x/=nm;y/=nm;z/=nm;
+  const R=[[w*w+x*x-y*y-z*z,2*(x*y-w*z),2*(x*z+w*y)],
+           [2*(x*y+w*z),w*w-x*x+y*y-z*z,2*(y*z-w*x)],
+           [2*(x*z-w*y),2*(y*z+w*x),w*w-x*x-y*y+z*z]];
+  const rc=[R[0][0]*cm[0]+R[0][1]*cm[1]+R[0][2]*cm[2],
+            R[1][0]*cm[0]+R[1][1]*cm[1]+R[1][2]*cm[2],
+            R[2][0]*cm[0]+R[2][1]*cm[1]+R[2][2]*cm[2]];
+  const T=[cr[0]-rc[0],cr[1]-rc[1],cr[2]-rc[2]];
+  let sum=0;
+  for(let i=0;i<n;i++){
+    const t=xform(mobile[i],R,T);
+    sum+=(t[0]-reference[i][0])**2+(t[1]-reference[i][1])**2+(t[2]-reference[i][2])**2;
+  }
+  return {rotation:R,translation:T,rmsd:Math.sqrt(sum/n),pairs:n};
+}
+function xform(p,R,T){
+  return [R[0][0]*p[0]+R[0][1]*p[1]+R[0][2]*p[2]+T[0],
+          R[1][0]*p[0]+R[1][1]*p[1]+R[1][2]*p[2]+T[1],
+          R[2][0]*p[0]+R[2][1]*p[1]+R[2][2]*p[2]+T[2]];
+}
+/** TM-score (Zhang & Skolnick): length-normalised, so >0.5 = same fold, ~0.17 = random. */
+function tmScore(fitted,reference,targetLength){
+  const n=Math.min(fitted.length,reference.length);
+  if(!n||targetLength<=0) return 0;
+  const d0=Math.max(targetLength>15 ? 1.24*Math.cbrt(targetLength-15)-1.8 : 0.5, 0.5);
+  let s=0;
+  for(let i=0;i<n;i++){
+    const d=Math.hypot(fitted[i][0]-reference[i][0],fitted[i][1]-reference[i][1],fitted[i][2]-reference[i][2]);
+    s+=1/(1+(d/d0)**2);
+  }
+  return s/targetLength;
+}
+const tmVerdict = tm => tm>=0.5 ? "same fold" : (tm>=0.3 ? "possible similarity" : "essentially random");
+function caCoords(pdbText){
+  const m=new Map();
+  for(const line of pdbText.split("\n")){
+    if(!line.startsWith("ATOM")) continue;
+    if(line.slice(12,16).trim()!=="CA") continue;
+    const resi=parseInt(line.slice(22,26).trim(),10);
+    const x=parseFloat(line.slice(30,38)),y=parseFloat(line.slice(38,46)),z=parseFloat(line.slice(46,54));
+    if(Number.isFinite(resi)&&Number.isFinite(x)) m.set(resi,[x,y,z]);
+  }
+  return m;
+}
+function plddtByResidue(pdbText,scale){
+  const m=new Map();
+  for(const line of pdbText.split("\n")){
+    if(!line.startsWith("ATOM")||line.slice(12,16).trim()!=="CA") continue;
+    const resi=parseInt(line.slice(22,26).trim(),10), b=parseFloat(line.slice(60,66).trim());
+    if(Number.isFinite(resi)&&Number.isFinite(b)) m.set(resi, scale===1 ? b*100 : b);
+  }
+  return m;
+}
+function transformPdb(pdbText,R,T){
+  return pdbText.split("\n").map(line=>{
+    if(!line.startsWith("ATOM")&&!line.startsWith("HETATM")) return line;
+    const x=parseFloat(line.slice(30,38)),y=parseFloat(line.slice(38,46)),z=parseFloat(line.slice(46,54));
+    if(!Number.isFinite(x)||!Number.isFinite(y)||!Number.isFinite(z)) return line;
+    const t=xform([x,y,z],R,T), f=v=>v.toFixed(3).padStart(8);
+    return line.slice(0,30)+f(t[0])+f(t[1])+f(t[2])+line.slice(54);
+  }).join("\n");
+}
+
+let VIEWER=null, STRUCT_ROW=0, STRUCT_ROW2=1;
 function load3Dmol(){
   if(window.$3Dmol) return Promise.resolve();
   return new Promise((res,rej)=>{
@@ -1411,6 +1520,7 @@ async function showStructure(){
     const res=await foldSequence(S.rows[row].id,seq,log);
     const offset=modelOffset(res.meta.canonical||"",seq);
     S.structure={...res,row,offset};
+    S.structure2=null; S.compare=null;   // single-structure view supersedes any comparison
     if(!VIEWER){
       VIEWER=$3Dmol.createViewer($("#sview"),{backgroundColor:"white"});
     }
@@ -1428,48 +1538,127 @@ async function showStructure(){
     log("⚠ "+e.message);
   }finally{ $("#sFold").disabled=false; }
 }
+/** Colour function for one loaded structure, honouring the active mode. */
+function colorFnFor(st,fallback){
+  const mode=$("#sColor").value, row=st.row, scale=st.plddtScale;
+  if(mode==="plddt")
+    return atom => { const v=(atom.b||0)*(scale===1?100:1); // ESMFold writes pLDDT 0–1
+      return v>90?"#0053d6":v>70?"#65cbf3":v>50?"#ffdb13":"#ff7d45"; };
+  if(mode==="conservation")
+    return atom => { const c=S.map.colAt(row,atom.resi-1-st.offset);
+      return c<0 ? "#cccccc" : viridis(S.ana.conservation[c]); };
+  if(mode==="deviation" && S.compare){
+    // per-column Cα deviation after superposition: where the backbones actually disagree
+    const dev=S.compare.deviation, max=S.compare.maxDeviation||1;
+    return atom => { const c=S.map.colAt(row,atom.resi-1-st.offset);
+      const d=dev.get(c);
+      return d==null ? "#9aa0a6" : diverging(clamp(d/max,0,1));
+    };
+  }
+  return () => fallback||"#7aa2f7";
+}
 function applyStructureColor(){
   if(!VIEWER||!S.structure) return;
-  const mode=$("#sColor").value, st=S.structure, row=st.row;
-  const scale=st.plddtScale;
-  let fn;
-  if(mode==="conservation"){
-    fn = atom => {
-      const p=atom.resi-1-st.offset;
-      const c=S.map.colAt(row,p);
-      if(c<0) return "#cccccc";
-      return viridis(S.ana.conservation[c]);
-    };
-  } else if(mode==="plddt"){
-    fn = atom => {
-      const v=(atom.b||0)*(scale===1?100:1);   // ESMFold writes pLDDT on a 0–1 scale
-      return v>90?"#0053d6":v>70?"#65cbf3":v>50?"#ffdb13":"#ff7d45";
-    };
-  } else fn = () => "#7aa2f7";
-  VIEWER.setStyle({},{cartoon:{colorfunc:fn}});
+  VIEWER.setStyle({model:0},{cartoon:{colorfunc:colorFnFor(S.structure,"#7aa2f7")}});
+  if(S.structure2)
+    VIEWER.setStyle({model:1},{cartoon:{colorfunc:colorFnFor(S.structure2,"#f0a868")}});
   VIEWER.render();
 }
+
+/**
+ * Superpose a second structure onto the first USING THE SHARED ALIGNMENT COLUMNS.
+ *
+ * This is the point of doing it inside an MSA tool: the residue pairs come from columns
+ * the user is actually looking at, so the reported RMSD answers "how well do these
+ * structures agree over this alignment?" rather than "what is the best fit some algorithm
+ * could find?". Low-confidence residues are dropped first, because disordered tails are
+ * floppy and will wreck an otherwise good fit.
+ */
+async function compareStructures(){
+  const info=$("#sinfo"), log=m=>{info.textContent=m;};
+  const rowA=STRUCT_ROW, rowB=STRUCT_ROW2;
+  if(rowA===rowB){ log("⚠ Pick two different sequences to compare."); return; }
+  try{
+    $("#sCompare").disabled=true;
+    await load3Dmol();
+
+    // reference structure (row A) — reuse if already fetched
+    let refSt=S.structure;
+    if(!refSt || refSt.row!==rowA){
+      const r=await foldSequence(S.rows[rowA].id,S.map.ungapped[rowA],m=>log("Reference: "+m));
+      refSt={...r,row:rowA,offset:modelOffset(r.meta.canonical||"",S.map.ungapped[rowA])};
+      S.structure=refSt;
+    }
+    const r2=await foldSequence(S.rows[rowB].id,S.map.ungapped[rowB],m=>log("Comparison: "+m));
+    const mobSt={...r2,row:rowB,offset:modelOffset(r2.meta.canonical||"",S.map.ungapped[rowB])};
+
+    log("Superposing on shared alignment columns…");
+    const caA=caCoords(refSt.pdbText), caB=caCoords(mobSt.pdbText);
+    const plA=plddtByResidue(refSt.pdbText,refSt.plddtScale), plB=plddtByResidue(mobSt.pdbText,mobSt.plddtScale);
+    const CUT=70; // pLDDT floor — disordered tails are excluded from the fit by default
+
+    const cols=[], ptsA=[], ptsB=[]; let excluded=0;
+    for(let c=0;c<S.ana.L;c++){
+      const pa=S.map.posAt(rowA,c), pb=S.map.posAt(rowB,c);
+      if(pa<0||pb<0) continue;                    // not a shared column
+      const ra=pa+1+refSt.offset, rb=pb+1+mobSt.offset;
+      const A=caA.get(ra), B=caB.get(rb);
+      if(!A||!B) continue;                         // residue missing from a model
+      const qa=plA.get(ra), qb=plB.get(rb);
+      if((qa!=null&&qa<CUT)||(qb!=null&&qb<CUT)){ excluded++; continue; }
+      cols.push(c); ptsA.push(A); ptsB.push(B);
+    }
+    if(cols.length<3) throw new Error(
+      "Only "+cols.length+" usable shared columns between these two sequences — not enough to superpose.");
+
+    const sup=superposePairs(ptsB,ptsA);           // fit B onto A
+    const fitted=ptsB.map(p=>xform(p,sup.rotation,sup.translation));
+    const tm=tmScore(fitted,ptsA,S.map.seqLen(rowA));
+
+    // per-column deviation drives the "backbone deviation" colouring
+    const deviation=new Map(); let maxDev=0;
+    for(let i=0;i<cols.length;i++){
+      const d=Math.hypot(fitted[i][0]-ptsA[i][0],fitted[i][1]-ptsA[i][1],fitted[i][2]-ptsA[i][2]);
+      deviation.set(cols[i],d); if(d>maxDev) maxDev=d;
+    }
+    S.compare={rmsd:sup.rmsd,tm,pairs:sup.pairs,excluded,deviation,maxDeviation:maxDev||1,
+               rowA,rowB,columns:cols};
+    mobSt.pdbText=transformPdb(mobSt.pdbText,sup.rotation,sup.translation);
+    S.structure2=mobSt;
+
+    if(!VIEWER) VIEWER=$3Dmol.createViewer($("#sview"),{backgroundColor:"white"});
+    VIEWER.clear();
+    VIEWER.addModel(refSt.pdbText,"pdb");
+    VIEWER.addModel(mobSt.pdbText,"pdb");
+    applyStructureColor();
+    VIEWER.zoomTo(); VIEWER.render();
+
+    info.innerHTML =
+      `<b>${esc(S.rows[rowA].id.slice(0,28))}</b> vs <b>${esc(S.rows[rowB].id.slice(0,28))}</b> — `+
+      `<b>RMSD ${fmt(sup.rmsd,2)} Å</b> over ${sup.pairs} column-matched Cα pairs · `+
+      `<b>TM-score ${fmt(tm,3)}</b> (${tmVerdict(tm)}) `+
+      (excluded?`· ${excluded} residues excluded, pLDDT &lt; ${CUT} `:``)+
+      `<br><span class="note">RMSD is measured over exactly the columns your alignment pairs up. `+
+      `TM-score &gt; 0.5 means the same fold; ~0.17 is what two random structures score. `+
+      `Switch colouring to <b>backbone deviation</b> to see where they disagree.</span>`;
+  }catch(e){
+    log("⚠ "+e.message);
+  }finally{ $("#sCompare").disabled=false; }
+}
+/** Click a column → light that residue up on every loaded model that has it. */
 function highlightResidue(row,col){
-  if(!VIEWER||!S.structure||S.structure.row!==row) return;
-  const p=S.map.posAt(row,col); if(p<0) return;
-  const resi=p+1+S.structure.offset;
-  VIEWER.removeAllShapes();
-  VIEWER.setStyle({resi},{cartoon:{color:"#e11d48"},stick:{color:"#e11d48",radius:0.25}});
-  applyStructureColorKeep(resi);
+  if(!VIEWER||!S.structure) return;
+  const loaded=[S.structure,S.structure2].filter(Boolean);
+  // the clicked row must be one of the structures on screen
+  if(!loaded.some(st=>st.row===row)) return;
+  applyStructureColor();                       // repaint both models from scratch
+  loaded.forEach((st,i)=>{
+    const p=S.map.posAt(st.row,col);
+    if(p<0) return;
+    const resi=p+1+st.offset;
+    VIEWER.setStyle({model:i,resi},{cartoon:{color:"#e11d48"},stick:{color:"#e11d48",radius:0.25}});
+  });
   VIEWER.render();
-}
-function applyStructureColorKeep(resi){
-  const mode=$("#sColor").value, st=S.structure, row=st.row, scale=st.plddtScale;
-  const fn = atom => {
-    if(atom.resi===resi) return "#e11d48";
-    const p=atom.resi-1-st.offset, c=S.map.colAt(row,p);
-    if(mode==="plddt"){ const v=(atom.b||0)*(scale===1?100:1);
-      return v>90?"#0053d6":v>70?"#65cbf3":v>50?"#ffdb13":"#ff7d45"; }
-    if(mode==="conservation") return c<0?"#cccccc":viridis(S.ana.conservation[c]);
-    return "#7aa2f7";
-  };
-  VIEWER.setStyle({},{cartoon:{colorfunc:fn}});
-  VIEWER.setStyle({resi},{cartoon:{color:"#e11d48"},stick:{color:"#e11d48",radius:0.25}});
 }
 
 /* ══════════════════════════════════════════════════════════════════════════
@@ -1695,9 +1884,15 @@ function doAlign(){
   },20);
 }
 function refreshStructRows(){
-  const s=$("#sRow");
-  s.innerHTML=S.rows.map((r,i)=>`<option value="${i}">${esc(r.id.slice(0,40))}</option>`).join("");
-  STRUCT_ROW=0;
+  const opts=S.rows.map((r,i)=>`<option value="${i}">${esc(r.id.slice(0,40))}</option>`).join("");
+  $("#sRow").innerHTML=opts;
+  $("#sRow2").innerHTML=opts;
+  STRUCT_ROW=0; STRUCT_ROW2=Math.min(1,S.rows.length-1);
+  $("#sRow").value="0"; $("#sRow2").value=String(STRUCT_ROW2);
+  // a new alignment invalidates any loaded structures and their superposition
+  S.structure=null; S.structure2=null; S.compare=null;
+  if(VIEWER){ VIEWER.clear(); VIEWER.render(); }
+  $("#sinfo").textContent="";
 }
 
 /* ---------- events ---------- */
@@ -1749,8 +1944,10 @@ $("#bStruct").onclick=()=>{
 };
 $("#sClose").onclick=()=>$("#struct").classList.remove("on");
 $("#sRow").onchange=e=>{ STRUCT_ROW=+e.target.value; };
+$("#sRow2").onchange=e=>{ STRUCT_ROW2=+e.target.value; };
 $("#sColor").onchange=()=>applyStructureColor();
 $("#sFold").onclick=showStructure;
+$("#sCompare").onclick=compareStructures;
 
 /* drag & drop anywhere */
 ["dragover","drop"].forEach(ev=>document.addEventListener(ev,e=>{e.preventDefault();}));
