@@ -1,0 +1,260 @@
+/**
+ * 3D structure panel (SOUL.md §14).
+ *
+ * Wires together the pieces that already exist and are tested:
+ *   fold.ts    — AlphaFold DB lookup, else ESMFold prediction
+ *   kabsch.ts  — superposition, TM-score, PDB coordinate transforms
+ *   coordmap   — turns shared alignment columns into matched residue pairs
+ *
+ * The viewer itself is 3Dmol.js, lazy-loaded from a CDN only when the user opens the
+ * panel, so nobody pays for it otherwise. Mol* is the richer engine but its superposition
+ * API is bundler-only and heavyweight; since we own the superposition maths in kabsch.ts
+ * (and test it against known rotations), 3Dmol is the lighter, proven choice for display.
+ */
+
+import type { CoordMap } from "../coords/coordmap";
+import { foldSequence, modelOffset, type FoldResult } from "./fold";
+import {
+  superposePairs, applyTransform, tmScore, interpretTmScore,
+  caCoordinates, transformPdb, type Vec3,
+} from "./kabsch";
+import { viridis, diverging } from "../render/svg";
+
+const THREE_DMOL_URL = "https://cdn.jsdelivr.net/npm/3dmol@2.4.2/build/3Dmol-min.js";
+/** Residues below this model confidence are left out of the fit — disordered tails are floppy. */
+export const PLDDT_CUTOFF = 70;
+
+export interface LoadedStructure extends FoldResult {
+  row: number;
+  /** model residue numbering minus our ungapped index */
+  offset: number;
+}
+
+export interface ComparisonResult {
+  rmsd: number;
+  tm: number;
+  pairs: number;
+  excluded: number;
+  /** column → Cα deviation in Å after superposition */
+  deviation: Map<number, number>;
+  maxDeviation: number;
+  rowA: number;
+  rowB: number;
+  verdict: string;
+}
+
+export type StructureColorMode = "conservation" | "plddt" | "deviation" | "plain";
+
+let viewerLib: any = null;
+
+async function load3Dmol(): Promise<any> {
+  if (viewerLib) return viewerLib;
+  if ((window as any).$3Dmol) return (viewerLib = (window as any).$3Dmol);
+  await new Promise<void>((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = THREE_DMOL_URL;
+    s.onload = () => resolve();
+    s.onerror = () => reject(new Error("Could not load the 3D viewer — this part needs an internet connection."));
+    document.head.appendChild(s);
+  });
+  return (viewerLib = (window as any).$3Dmol);
+}
+
+/** Per-residue pLDDT read from a PDB B-factor column, rescaled to 0–100. */
+export function plddtByResidue(pdbText: string, scale: 1 | 100): Map<number, number> {
+  const out = new Map<number, number>();
+  for (const line of pdbText.split("\n")) {
+    if (!line.startsWith("ATOM") || line.slice(12, 16).trim() !== "CA") continue;
+    const resi = parseInt(line.slice(22, 26).trim(), 10);
+    const b = parseFloat(line.slice(60, 66).trim());
+    if (Number.isFinite(resi) && Number.isFinite(b)) out.set(resi, scale === 1 ? b * 100 : b);
+  }
+  return out;
+}
+
+/**
+ * The panel owns the viewer, the loaded structures and the comparison result.
+ * It deliberately keeps no reference to the app's UI — callers pass in what it needs
+ * and read state back, so this module stays testable and replaceable.
+ */
+export class StructurePanel {
+  private viewer: any = null;
+  primary: LoadedStructure | null = null;
+  secondary: LoadedStructure | null = null;
+  comparison: ComparisonResult | null = null;
+  colorMode: StructureColorMode = "conservation";
+
+  constructor(private container: HTMLElement) {}
+
+  /** Fetch or predict a structure for one alignment row and display it alone. */
+  async show(
+    row: number,
+    id: string,
+    ungappedSeq: string,
+    conservation: Float32Array,
+    map: CoordMap,
+    onProgress?: (m: string) => void
+  ): Promise<LoadedStructure> {
+    const $3Dmol = await load3Dmol();
+    const res = await foldSequence(id, ungappedSeq, onProgress);
+    const st: LoadedStructure = {
+      ...res,
+      row,
+      offset: modelOffset(res.meta.canonicalSequence, ungappedSeq),
+    };
+    this.primary = st;
+    this.secondary = null;
+    this.comparison = null;
+
+    if (!this.viewer) this.viewer = $3Dmol.createViewer(this.container, { backgroundColor: "white" });
+    this.viewer.clear();
+    this.viewer.addModel(st.pdbText, "pdb");
+    this.paint(conservation, map);
+    this.viewer.zoomTo();
+    this.viewer.render();
+    return st;
+  }
+
+  /**
+   * Superpose a second structure onto the first USING SHARED ALIGNMENT COLUMNS.
+   *
+   * This is what makes the number meaningful inside an MSA tool: the residue pairs come
+   * from columns the user's own alignment pairs up, so the RMSD answers "how well do
+   * these agree over this alignment?" — not "what is the best fit an algorithm can find?"
+   */
+  async compare(
+    rowA: number, idA: string, seqA: string,
+    rowB: number, idB: string, seqB: string,
+    conservation: Float32Array,
+    map: CoordMap,
+    onProgress?: (m: string) => void
+  ): Promise<ComparisonResult> {
+    if (rowA === rowB) throw new Error("Pick two different sequences to compare.");
+    const $3Dmol = await load3Dmol();
+
+    let ref = this.primary;
+    if (!ref || ref.row !== rowA) {
+      const r = await foldSequence(idA, seqA, (m) => onProgress?.(`Reference: ${m}`));
+      ref = { ...r, row: rowA, offset: modelOffset(r.meta.canonicalSequence, seqA) };
+    }
+    const r2 = await foldSequence(idB, seqB, (m) => onProgress?.(`Comparison: ${m}`));
+    const mob: LoadedStructure = { ...r2, row: rowB, offset: modelOffset(r2.meta.canonicalSequence, seqB) };
+
+    onProgress?.("Superposing on shared alignment columns…");
+    const caA = caCoordinates(ref.pdbText);
+    const caB = caCoordinates(mob.pdbText);
+    const plA = plddtByResidue(ref.pdbText, ref.plddtScale);
+    const plB = plddtByResidue(mob.pdbText, mob.plddtScale);
+
+    const cols: number[] = [];
+    const ptsA: Vec3[] = [];
+    const ptsB: Vec3[] = [];
+    let excluded = 0;
+
+    for (let c = 0; c < map.length; c++) {
+      const pa = map.posAt(rowA, c);
+      const pb = map.posAt(rowB, c);
+      if (pa < 0 || pb < 0) continue;                     // not a shared column
+      const ra = pa + 1 + ref.offset;
+      const rb = pb + 1 + mob.offset;
+      const A = caA.get(ra), B = caB.get(rb);
+      if (!A || !B) continue;                             // residue absent from a model
+      const qa = plA.get(ra), qb = plB.get(rb);
+      if ((qa != null && qa < PLDDT_CUTOFF) || (qb != null && qb < PLDDT_CUTOFF)) { excluded++; continue; }
+      cols.push(c); ptsA.push(A); ptsB.push(B);
+    }
+    if (cols.length < 3)
+      throw new Error(`Only ${cols.length} usable shared columns between these sequences — not enough to superpose.`);
+
+    const sup = superposePairs(ptsB, ptsA);
+    const fitted = ptsB.map((p) => applyTransform(p, sup.rotation, sup.translation));
+    const tm = tmScore(fitted, ptsA, map.seqLen(rowA));
+
+    const deviation = new Map<number, number>();
+    let maxDeviation = 0;
+    for (let i = 0; i < cols.length; i++) {
+      const d = Math.hypot(fitted[i][0] - ptsA[i][0], fitted[i][1] - ptsA[i][1], fitted[i][2] - ptsA[i][2]);
+      deviation.set(cols[i], d);
+      if (d > maxDeviation) maxDeviation = d;
+    }
+
+    mob.pdbText = transformPdb(mob.pdbText, sup.rotation, sup.translation);
+    this.primary = ref;
+    this.secondary = mob;
+    this.comparison = {
+      rmsd: sup.rmsd, tm, pairs: sup.pairs, excluded,
+      deviation, maxDeviation: maxDeviation || 1, rowA, rowB,
+      verdict: interpretTmScore(tm),
+    };
+
+    if (!this.viewer) this.viewer = $3Dmol.createViewer(this.container, { backgroundColor: "white" });
+    this.viewer.clear();
+    this.viewer.addModel(ref.pdbText, "pdb");
+    this.viewer.addModel(mob.pdbText, "pdb");
+    this.paint(conservation, map);
+    this.viewer.zoomTo();
+    this.viewer.render();
+    return this.comparison;
+  }
+
+  /** Re-colour every loaded model under the current mode. */
+  paint(conservation: Float32Array, map: CoordMap): void {
+    if (!this.viewer || !this.primary) return;
+    const loaded = [this.primary, this.secondary].filter(Boolean) as LoadedStructure[];
+    loaded.forEach((st, i) => {
+      this.viewer.setStyle({ model: i }, { cartoon: { colorfunc: this.colorFn(st, conservation, map, i) } });
+    });
+    this.viewer.render();
+  }
+
+  private colorFn(st: LoadedStructure, conservation: Float32Array, map: CoordMap, index: number) {
+    const mode = this.colorMode;
+    const scale = st.plddtScale;
+    if (mode === "plddt")
+      return (atom: any) => {
+        const v = (atom.b ?? 0) * (scale === 1 ? 100 : 1); // ESMFold writes pLDDT on 0–1
+        return v > 90 ? "#0053d6" : v > 70 ? "#65cbf3" : v > 50 ? "#ffdb13" : "#ff7d45";
+      };
+    if (mode === "conservation")
+      return (atom: any) => {
+        const c = map.colAt(st.row, atom.resi - 1 - st.offset);
+        return c < 0 ? "#cccccc" : viridis(conservation[c] ?? 0);
+      };
+    if (mode === "deviation" && this.comparison) {
+      const { deviation, maxDeviation } = this.comparison;
+      return (atom: any) => {
+        const c = map.colAt(st.row, atom.resi - 1 - st.offset);
+        const d = deviation.get(c);
+        return d == null ? "#9aa0a6" : diverging(Math.min(1, d / maxDeviation));
+      };
+    }
+    return () => (index === 0 ? "#7aa2f7" : "#f0a868");
+  }
+
+  /** Click a column → highlight that residue on every model that contains it. */
+  highlight(col: number, conservation: Float32Array, map: CoordMap): void {
+    if (!this.viewer || !this.primary) return;
+    this.paint(conservation, map);
+    const loaded = [this.primary, this.secondary].filter(Boolean) as LoadedStructure[];
+    loaded.forEach((st, i) => {
+      const p = map.posAt(st.row, col);
+      if (p < 0) return;
+      const resi = p + 1 + st.offset;
+      this.viewer.setStyle({ model: i, resi }, { cartoon: { color: "#e11d48" }, stick: { color: "#e11d48", radius: 0.25 } });
+    });
+    this.viewer.render();
+  }
+
+  resize(): void {
+    if (!this.viewer) return;
+    this.viewer.resize();
+    this.viewer.render();
+  }
+
+  clear(): void {
+    this.primary = null;
+    this.secondary = null;
+    this.comparison = null;
+    if (this.viewer) { this.viewer.clear(); this.viewer.render(); }
+  }
+}

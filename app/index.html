@@ -8,126 +8,186 @@
 <style>
 :root{
   --bg:#fff;--fg:#14181d;--muted:#5b6672;--line:#dfe4ea;--panel:#f6f8fa;
-  --accent:#2563eb;--ok:#15803d;--warn:#b45309;--danger:#b91c1c;
+  --accent:#2563eb;--accent-fg:#fff;--ok:#15803d;--warn:#b45309;--danger:#b91c1c;
   --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
   --sans:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  --shadow:0 1px 3px rgba(0,0,0,.08),0 4px 14px rgba(0,0,0,.06);
 }
 @media (prefers-color-scheme:dark){
-  :root{--bg:#0f1319;--fg:#e6ebf1;--muted:#9aa7b4;--line:#252c36;--panel:#151b23;--accent:#4b86f7}
+  :root{--bg:#0f1319;--fg:#e6ebf1;--muted:#9aa7b4;--line:#252c36;--panel:#151b23;--accent:#4b86f7;
+        --shadow:0 1px 3px rgba(0,0,0,.5),0 4px 14px rgba(0,0,0,.4)}
 }
+:root[data-theme=dark]{--bg:#0f1319;--fg:#e6ebf1;--muted:#9aa7b4;--line:#252c36;--panel:#151b23;--accent:#4b86f7}
+:root[data-theme=light]{--bg:#fff;--fg:#14181d;--muted:#5b6672;--line:#dfe4ea;--panel:#f6f8fa;--accent:#2563eb}
 *{box-sizing:border-box}
 html,body{height:100%;margin:0}
 body{background:var(--bg);color:var(--fg);font:14px/1.45 var(--sans);display:flex;flex-direction:column;overflow:hidden}
-header{display:flex;gap:8px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line);background:var(--panel);flex-wrap:wrap}
-header h1{font-size:15px;margin:0 8px 0 0;font-weight:700}
-header h1 small{color:var(--muted);font-weight:400}
-button,select,input{font:inherit;color:inherit}
-button{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:5px 10px;cursor:pointer}
+button,select,input,textarea{font:inherit;color:inherit}
+button{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:5px 10px;cursor:pointer;
+       transition:border-color .12s,background .12s,filter .12s}
 button:hover:not(:disabled){border-color:var(--accent)}
 button:disabled{opacity:.45;cursor:not-allowed}
-button.primary{background:var(--accent);color:#fff;border-color:var(--accent);font-weight:600}
-select,input{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:4px 7px}
-.spacer{flex:1}
-main{flex:1;display:grid;grid-template-columns:320px 1fr;min-height:0}
-#side{border-right:1px solid var(--line);background:var(--panel);overflow-y:auto;padding:12px}
-#work{display:flex;flex-direction:column;min-width:0;min-height:0}
-#view{flex:1;overflow:auto;padding:12px}
-#status{padding:6px 12px;border-top:1px solid var(--line);background:var(--panel);font-size:12px;color:var(--muted)}
-#status.err{color:var(--danger)} #status.ok{color:var(--ok)}
-.card{border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:10px 12px;margin-bottom:10px}
-.card h2{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin:0 0 8px}
-label{display:block;font-size:12px;color:var(--muted);margin:8px 0 3px}
+button.primary{background:var(--accent);color:var(--accent-fg);border-color:var(--accent);font-weight:600}
+button.primary:hover:not(:disabled){filter:brightness(1.08)}
+select,input[type=text],input[type=email],input[type=number]{background:var(--bg);border:1px solid var(--line);
+       border-radius:6px;padding:4px 7px}
+button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-visible{
+       outline:2px solid var(--accent);outline-offset:1px}
 textarea{width:100%;font-family:var(--mono);font-size:12px;border:1px solid var(--line);border-radius:6px;
-  background:var(--bg);color:var(--fg);padding:6px;resize:vertical}
-.advice{border-left:3px solid var(--accent);padding:6px 10px;background:var(--panel);border-radius:0 6px 6px 0;font-size:12.5px;margin:8px 0}
-.stat{display:flex;justify-content:space-between;font-size:12px;padding:2px 0;border-bottom:1px dotted var(--line)}
-.stat b{font-variant-numeric:tabular-nums}
+       background:var(--bg);color:var(--fg);padding:6px;resize:vertical}
+label{display:block;font-size:12px;color:var(--muted);margin:8px 0 3px}
+input[type=range]{width:100%;accent-color:var(--accent)}
+
+header{display:flex;gap:6px;align-items:center;padding:7px 12px;border-bottom:1px solid var(--line);
+       background:var(--panel);flex-wrap:wrap;row-gap:6px}
+header h1{font-size:15px;margin:0 6px 0 0;font-weight:700;letter-spacing:-.2px;white-space:nowrap}
+header h1 span{color:var(--muted);font-weight:400;font-size:11px;text-transform:uppercase;letter-spacing:.06em;
+       border:1px solid var(--line);border-radius:4px;padding:1px 5px;margin-left:4px;vertical-align:2px}
+.sep{width:1px;height:20px;background:var(--line);margin:0 3px}
+.spacer{flex:1}
+.pill{display:inline-block;padding:1px 8px;border-radius:99px;background:var(--bg);border:1px solid var(--line);
+      font-size:11px;color:var(--muted)}
+
+main{flex:1;display:grid;grid-template-columns:288px 1fr;min-height:0}
+#side{border-right:1px solid var(--line);background:var(--panel);overflow-y:auto;padding:10px 11px 40px}
+#work{display:flex;flex-direction:column;min-width:0;min-height:0}
+#view{flex:1;overflow:auto;padding:12px;min-height:0}
+#status{padding:6px 12px;border-top:1px solid var(--line);background:var(--panel);font-size:12px;color:var(--muted);
+        white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#status.err{color:var(--danger)} #status.ok{color:var(--ok)}
+
+details.card{border:1px solid var(--line);border-radius:8px;background:var(--bg);margin-bottom:7px;overflow:hidden}
+details.card>summary{cursor:pointer;padding:7px 10px;font-weight:600;font-size:12.5px;list-style:none;
+        display:flex;align-items:center;gap:6px;user-select:none}
+details.card>summary::-webkit-details-marker{display:none}
+details.card>summary::before{content:"▸";color:var(--muted);transition:transform .15s}
+details.card[open]>summary::before{transform:rotate(90deg)}
+details.card .body{padding:2px 10px 10px}
+.stat{display:flex;justify-content:space-between;gap:8px;font-size:12px;padding:2px 0;border-bottom:1px dotted var(--line)}
+.stat b{font-weight:600;font-variant-numeric:tabular-nums}
 .note{font-size:11.5px;color:var(--muted);line-height:1.45}
-pre{font-family:var(--mono);font-size:12px;overflow:auto;background:var(--panel);border:1px solid var(--line);
-  border-radius:6px;padding:10px;margin:0}
-.aln{font-family:var(--mono);font-size:12px;line-height:1.35;white-space:pre;overflow-x:auto}
-.aln .lbl{display:inline-block;width:170px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;
-  white-space:nowrap;vertical-align:top}
-.bar{height:26px;display:flex;align-items:flex-end;gap:0}
-.bar i{display:block;width:8px;background:var(--accent)}
+.chk{display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--fg);margin:5px 0}
+.chk input{margin:0}
+.row{display:flex;gap:6px;flex-wrap:wrap}
+.row>button{flex:1 1 auto}
+.advice{border-left:3px solid var(--accent);padding:6px 10px;background:var(--panel);border-radius:0 6px 6px 0;
+        font-size:12.5px;margin:6px 0}
+.grad{height:9px;border-radius:3px;border:1px solid var(--line);margin-top:4px}
+.legend{display:flex;justify-content:space-between;font-size:10px;color:var(--muted)}
+table.dt{width:100%;border-collapse:collapse;font-size:11.5px;margin-top:6px}
+table.dt th,table.dt td{text-align:left;padding:3px 5px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+table.dt th{color:var(--muted);font-weight:600}
+
+/* structure panel */
+#struct{border-top:1px solid var(--line);background:var(--panel);display:none;flex:none}
+#struct.on{display:flex;flex-direction:column;min-height:0}
+#sview{width:100%;height:340px;position:relative;background:#fff;border-top:1px solid var(--line);
+       border-bottom:1px solid var(--line)}
+#struct.tall #sview{height:min(60vh,600px)}
+.sbar{display:flex;gap:11px;align-items:flex-end;padding:8px 10px;flex-wrap:wrap;row-gap:8px}
+.sbar .sgrp:last-child{margin-left:auto}
+.sgrp{display:flex;flex-direction:column;gap:3px;min-width:0;flex:0 1 auto}
+.sgrp>span{font-size:10px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);font-weight:600}
+.sgrp>div{display:flex;gap:5px;align-items:center}
+.sgrp select{max-width:178px;text-overflow:ellipsis;min-width:0}
+#sinfo{padding:8px 10px}
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:5px}
+.chip{display:inline-flex;flex-direction:column;border:1px solid var(--line);border-radius:7px;padding:3px 9px;
+      background:var(--bg);line-height:1.25}
+.chip b{font-size:13px;font-variant-numeric:tabular-nums}
+.chip i{font-size:9.5px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);font-style:normal}
+.chip.good b{color:var(--ok)} .chip.warn b{color:var(--warn)}
+.pair{font-size:12.5px;margin-bottom:6px} .pair b{font-weight:600} .vs{color:var(--muted);margin:0 5px}
+
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:80;display:none;align-items:center;
+       justify-content:center;padding:20px}
+.modal.on{display:flex}
+.modal .box{background:var(--bg);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);
+       width:min(700px,100%);max-height:88vh;overflow:auto;padding:16px 18px}
+.modal h2{margin:0 0 10px;font-size:16px}
+
+@media (max-width:900px){ main{grid-template-columns:236px 1fr} .sgrp select{max-width:150px} }
+@media (max-width:640px){ main{grid-template-columns:1fr;grid-template-rows:auto 1fr}
+  #side{max-height:38vh;border-right:0;border-bottom:1px solid var(--line)} }
 </style>
 </head>
 <body>
 <header>
-  <h1>MSA Alignment Workbench <small>full</small></h1>
-  <button id="bExample">Load example</button>
+  <h1>MSA Alignment Workbench<span>Full</span></h1>
+  <button id="bLoad">Load data…</button>
+  <button id="bExample">Example</button>
+  <span class="sep"></span>
   <select id="engine" title="Alignment engine"></select>
   <button id="bAlign" class="primary">Align</button>
+  <span class="pill" id="pInfo">no data</span>
   <div class="spacer"></div>
-  <span class="note" id="mode"></span>
+  <button id="bStruct">3D structure</button>
+  <button id="bExport">Export…</button>
+  <span class="sep"></span>
+  <button id="bTheme" title="Switch light / dark">◐</button>
 </header>
 
 <main>
-  <aside id="side">
-    <div class="card">
-      <h2>Input</h2>
-      <textarea id="seqs" rows="7" placeholder="Paste FASTA sequences here…"></textarea>
-      <div class="row" style="display:flex;gap:6px;margin-top:6px">
-        <button id="bLoadPaste" class="primary" style="flex:1">Load pasted sequences</button>
-        <label style="border:1px solid var(--line);border-radius:6px;padding:5px 10px;cursor:pointer;background:var(--bg)">
-          Open file…<input type="file" id="file" style="display:none">
-        </label>
-      </div>
-      <p class="note" style="margin-top:6px">Paste FASTA, open a file, or drag one onto the window.</p>
-    </div>
-    <div class="card" id="cAdvice" hidden>
-      <h2>Recommended engine</h2>
-      <div id="advice"></div>
-    </div>
-    <div class="card" id="cEbi" hidden>
-      <h2>EMBL-EBI contact email</h2>
-      <input type="email" id="email" placeholder="you@institution.edu" style="width:100%">
-      <p class="note">EMBL-EBI's free service requires a contact address. It is stored only on this
-      device and sent only to EBI with your job. It is not a login and not a credential.</p>
-    </div>
-    <div class="card" id="cStats" hidden><h2>Alignment</h2><div id="stats"></div></div>
-    <div class="card">
-      <h2>Colour the figure by</h2>
-      <select id="colorMode" style="width:100%">
-        <option value="scheme">Residue type (ClustalX / nucleotide)</option>
-        <option value="conservation">Conservation</option>
-        <option value="none">No colour</option>
-      </select>
-      <label style="margin-top:8px"><input type="checkbox" id="wrapChk"> Wrap to 80 columns</label>
-    </div>
-    <div class="card">
-      <h2>Download the alignment image</h2>
-      <div class="row" style="display:flex;gap:6px;flex-wrap:wrap">
-        <button id="xPng">PNG image</button>
-        <button id="xSvg">SVG (vector)</button>
-        <select id="pngDpi" title="PNG resolution">
-          <option value="96">96 dpi</option>
-          <option value="300" selected>300 dpi</option>
-          <option value="600">600 dpi</option>
-        </select>
-      </div>
-      <p class="note" style="margin-top:6px">The image is exactly what you see. SVG stays editable in Illustrator/Inkscape.</p>
-    </div>
-    <div class="card">
-      <h2>Download the data</h2>
-      <div class="row" style="display:flex;gap:6px">
-        <button id="xFasta">FASTA</button>
-        <button id="xCsv">Per-column CSV</button>
-      </div>
-    </div>
-  </aside>
-
+  <aside id="side"></aside>
   <div id="work">
-    <div id="view">
-      <p class="note">Paste sequences or load the example, then press <b>Align</b>.<br><br>
-      This is the full build: it adds in-browser WebAssembly aligners, EMBL-EBI's server-side
-      aligners, Henikoff-weighted Jensen-Shannon conservation, and the Mol&#42; structure module
-      with MSA-column-driven superposition. For the zero-install single-file version, open
-      <code>msa-lite.html</code>.</p>
+    <div id="view"></div>
+    <div id="struct">
+      <div class="sbar">
+        <div class="sgrp"><span>Show structure for</span><div>
+          <select id="sRow"></select><button id="sFold" class="primary">Get structure</button></div></div>
+        <div class="sgrp"><span>Compare with</span><div>
+          <select id="sRow2"></select><button id="sCompare">Superpose</button></div></div>
+        <div class="sgrp"><span>Colour by</span><div><select id="sColor">
+          <option value="conservation">Conservation</option>
+          <option value="plddt">Model confidence (pLDDT)</option>
+          <option value="deviation">Backbone deviation</option>
+          <option value="plain">Plain</option></select></div></div>
+        <div class="sgrp"><span>&nbsp;</span><div>
+          <button id="sBig" title="Larger 3D view">⤢</button>
+          <button id="sClose" title="Close">✕</button></div></div>
+      </div>
+      <div id="sview"></div>
+      <div id="sinfo"></div>
     </div>
     <div id="status">Ready.</div>
   </div>
 </main>
+
+<div class="modal" id="mLoad"><div class="box">
+  <h2>Load sequences</h2>
+  <p class="note">Paste FASTA, choose a file, or drag one anywhere onto the window.
+     Protein, DNA and RNA are detected automatically.</p>
+  <textarea id="taSeq" rows="12" placeholder="&gt;seq1&#10;MKTAYIAKQRQISFVKSHFSRQ…"></textarea>
+  <div class="row" style="margin-top:10px;align-items:center">
+    <input type="file" id="fSeq" accept=".fa,.fasta,.faa,.fna,.afa,.aln,.txt,.seq">
+    <div class="spacer"></div>
+    <button id="bLoadCancel">Cancel</button>
+    <button id="bLoadGo" class="primary">Load</button>
+  </div>
+</div></div>
+
+<div class="modal" id="mExport"><div class="box">
+  <h2>Export</h2>
+  <p class="note">The figure you download is exactly what is on screen.</p>
+  <div class="row" style="gap:8px">
+    <button data-x="png">Figure — PNG</button>
+    <button data-x="svg">Figure — SVG (vector)</button>
+    <button data-x="fasta">Alignment — FASTA</button>
+    <button data-x="clustal">Alignment — Clustal</button>
+    <button data-x="phylip">Alignment — Phylip</button>
+    <button data-x="csv">Per-column data — CSV</button>
+    <button data-x="pim">Identity matrix — CSV</button>
+    <button data-x="proj">Project — JSON</button>
+  </div>
+  <label>PNG resolution</label>
+  <select id="pngDpi"><option value="96">96 dpi (screen)</option>
+    <option value="300" selected>300 dpi (print)</option><option value="600">600 dpi</option></select>
+  <hr style="border:0;border-top:1px solid var(--line);margin:12px 0">
+  <div class="row" style="align-items:center">
+    <input type="file" id="fProj" accept=".json"><span class="note">Load a saved project</span>
+    <div class="spacer"></div><button id="bExportClose">Close</button>
+  </div>
+</div></div>
 
 <script type="module" src="/src/main.ts"></script>
 </body>
