@@ -14,12 +14,12 @@
   },
   "dependencies": {
     "@biowasm/aioli": "^3.2.1",
-    "biomsa": "^0.3.3",
-    "jspdf": "^3.0.1",
-    "molstar": "^5.11.0",
-    "svg2pdf.js": "^2.5.0"
+    "3dmol": "^2.4.2",
+    "biomsa": "^0.3.3"
   },
   "devDependencies": {
+    "@types/node": "^22.20.2",
+    "jsdom": "^30.0.1",
     "typescript": "^5.6.3",
     "vite": "^5.4.10",
     "vitest": "^2.1.4"

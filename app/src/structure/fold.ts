@@ -38,6 +38,25 @@ export interface FoldResult {
 
 export type ProgressFn = (message: string) => void;
 
+/**
+ * Asked before any sequence leaves this machine (AW-9).
+ *
+ * Path A sends only an MD5 checksum, which the README describes accurately. Path B POSTs
+ * the **full ungapped sequence** to a third party, and used to do so with no confirmation
+ * beyond a static blurb in the panel — while the README promised "a one-line statement of
+ * what is being sent where, shown before it happens". Returning false cancels; nothing
+ * is sent.
+ */
+export type ConsentFn = (request: EsmFoldConsentRequest) => boolean | Promise<boolean>;
+
+export interface EsmFoldConsentRequest {
+  endpoint: string;
+  operator: string;
+  residues: number;
+}
+
+export const ESMFOLD_OPERATOR = "Meta AI (ESM Atlas)";
+
 /* ── ESMFold service limits, all measured against the live endpoint ───────── */
 export const ESMFOLD_MAX_AA = 400;
 /** The 20 standard amino acids plus B, J, X, Z. U (selenocysteine) and O are rejected (HTTP 422). */
@@ -127,7 +146,11 @@ export async function fetchAlphaFold(accession: string, progress?: ProgressFn): 
  * triggers a preflight and the browser blocks a call the server would have answered.
  * This is the single most common reason integrations "mysteriously" fail.
  */
-export async function foldWithESMFold(seq: string, progress?: ProgressFn): Promise<FoldResult> {
+export async function foldWithESMFold(
+  seq: string,
+  progress?: ProgressFn,
+  consent?: ConsentFn
+): Promise<FoldResult> {
   const clean = seq.toUpperCase();
 
   if (clean.length === 0) throw new Error("Sequence is empty.");
@@ -141,6 +164,12 @@ export async function foldWithESMFold(seq: string, progress?: ProgressFn): Promi
       "ESMFold accepts only the 20 standard amino acids plus B, J, X and Z. " +
         "This sequence contains other characters (U and O are rejected)."
     );
+
+  // Ask BEFORE the fetch, not in the status line written immediately above it.
+  if (consent) {
+    const ok = await consent({ endpoint: ESMFOLD_URL, operator: ESMFOLD_OPERATOR, residues: clean.length });
+    if (!ok) throw new Error("Cancelled — nothing was sent. No precomputed model was available for this sequence.");
+  }
 
   const estimate = clean.length < 150 ? "a few seconds" : "roughly 15–30 seconds";
   progress?.(`No precomputed model. Folding ${clean.length} aa with ESMFold — ${estimate}…`);
@@ -179,7 +208,12 @@ export async function foldWithESMFold(seq: string, progress?: ProgressFn): Promi
  * The public entry point. Tries the precomputed path, then predicts.
  * `header` is the FASTA header/id; `seq` must be the UNGAPPED row sequence.
  */
-export async function foldSequence(header: string, seq: string, progress?: ProgressFn): Promise<FoldResult> {
+export async function foldSequence(
+  header: string,
+  seq: string,
+  progress?: ProgressFn,
+  consent?: ConsentFn
+): Promise<FoldResult> {
   const clean = seq.replace(/[-.~\s]/g, "").toUpperCase();
 
   // ── Path A: precomputed AlphaFold model
@@ -210,7 +244,7 @@ export async function foldSequence(header: string, seq: string, progress?: Progr
   }
 
   // ── Path B: predict it
-  return foldWithESMFold(clean, progress);
+  return foldWithESMFold(clean, progress, consent);
 }
 
 /**

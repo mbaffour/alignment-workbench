@@ -8,14 +8,13 @@ export default defineConfig({
     target: "es2022",
     outDir: "dist",
     sourcemap: true,
-    chunkSizeWarningLimit: 6000, // Mol* is large by design; it is lazy-loaded
+    chunkSizeWarningLimit: 6000, // 3Dmol.js is large by design; it is lazy-loaded
     rollupOptions: {
       output: {
         // Keep the heavy optional dependencies out of the initial payload. Users who
-        // never open the structure panel must not download Mol*.
+        // never open the structure panel must not download the 3D viewer.
         manualChunks(id: string): string | undefined {
-          if (id.includes("node_modules/molstar")) return "molstar";
-          if (id.includes("node_modules/jspdf") || id.includes("node_modules/svg2pdf")) return "pdf";
+          if (id.includes("node_modules/3dmol")) return "3dmol";
           if (id.includes("node_modules/@biowasm")) return "biowasm";
           if (id.includes("node_modules/biomsa")) return "biomsa";
           return undefined;

@@ -50,3 +50,13 @@ declare module "biomsa" {
   };
   export default biomsa;
 }
+
+/**
+ * 3Dmol.js ships its own .d.ts for the package root, but the UMD build we import
+ * directly (to keep it in its own lazy chunk) is untyped. The panel uses it through a
+ * deliberately small surface.
+ */
+declare module "3dmol/build/3Dmol-min.js" {
+  const $3Dmol: any;
+  export default $3Dmol;
+}

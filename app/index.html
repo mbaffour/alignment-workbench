@@ -124,6 +124,7 @@ table.dt th{color:var(--muted);font-weight:600}
   <button id="bStruct">3D structure</button>
   <button id="bExport">Export…</button>
   <span class="sep"></span>
+  <button id="bAbout" title="What this is built on, and how to cite it">About / Cite</button>
   <button id="bTheme" title="Switch light / dark">◐</button>
 </header>
 
@@ -187,6 +188,24 @@ table.dt th{color:var(--muted);font-weight:600}
     <input type="file" id="fProj" accept=".json"><span class="note">Load a saved project</span>
     <div class="spacer"></div><button id="bExportClose">Close</button>
   </div>
+</div></div>
+
+<div class="modal" id="mConsent"><div class="box">
+  <h2>Send this sequence to a folding service?</h2>
+  <div id="consentBody"></div>
+  <div class="row" style="margin-top:10px;align-items:center">
+    <label class="chk"><input type="checkbox" id="consentRemember"> Don't ask again this session</label>
+    <div class="spacer"></div>
+    <button id="bConsentNo">Cancel</button>
+    <button id="bConsentYes" class="primary">Send it</button>
+  </div>
+</div></div>
+
+<div class="modal" id="mAbout"><div class="box">
+  <h2>About / Cite</h2>
+  <div id="aboutBody"></div>
+  <div class="row" style="margin-top:10px"><div class="spacer"></div>
+    <button id="bAboutClose" class="primary">Close</button></div>
 </div></div>
 
 <script type="module" src="/src/main.ts"></script>

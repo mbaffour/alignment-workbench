@@ -163,6 +163,12 @@ export function applyTransform(p: Vec3, rotation: number[][], translation: Vec3)
  * Length-normalised, so unlike RMSD it is comparable between different-sized pairs.
  * Interpretation: **> 0.5 means the same fold; ~0.17 is what two random structures score.**
  * `targetLength` should be the full length of the reference chain, not the matched subset.
+ *
+ * ⚠ This is a TM-**score**, not TM-align (AW-15). TM-align searches for the superposition
+ * that maximises this quantity over a structure-derived correspondence; what this function
+ * is given is a least-squares fit to a *sequence*-derived subset of pairs. That makes the
+ * result a **lower bound** on the TM-align score, depressed further by any residues the
+ * caller filtered out. Say so wherever the number is displayed.
  */
 export function tmScore(
   mobileSuperposed: readonly Vec3[],
@@ -183,6 +189,23 @@ export function tmScore(
     sum += 1 / (1 + (d / d0Safe) ** 2);
   }
   return sum / targetLength;
+}
+
+/**
+ * Both asymmetric normalisations. TM-score is not symmetric — normalising by the shorter
+ * chain always scores higher — so reporting one number without saying which chain it was
+ * normalised against is ambiguous.
+ */
+export function tmScoreBothWays(
+  mobileSuperposed: readonly Vec3[],
+  reference: readonly Vec3[],
+  lengthA: number,
+  lengthB: number
+): { byA: number; byB: number } {
+  return {
+    byA: tmScore(mobileSuperposed, reference, lengthA),
+    byB: tmScore(mobileSuperposed, reference, lengthB),
+  };
 }
 
 /** Plain-English reading of a TM-score, so the number is never shown bare. */

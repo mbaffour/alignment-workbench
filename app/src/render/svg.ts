@@ -280,11 +280,30 @@ export function alignmentToSVG(rows: readonly Row[], opts: SvgOptions): SvgResul
   return { svg, width, height };
 }
 
-/** Rasterise an SVG string to a PNG Blob at the requested DPI (SOUL.md §13). */
-export async function svgToPngBlob(svg: string, width: number, height: number, dpi = 300): Promise<Blob> {
-  let scale = dpi / 96;
+export interface PngResult {
+  blob: Blob;
+  /** The DPI actually rendered — lower than requested when the canvas cap bites. */
+  dpi: number;
+  capped: boolean;
+}
+
+/** The effective scale for a requested DPI, after the browser's canvas-size cap. */
+export function effectivePngScale(width: number, height: number, dpi: number): { scale: number; capped: boolean } {
+  const want = dpi / 96;
   const MAX = 16000; // browsers cap canvas dimensions around 16k–32k px
-  if (width * scale > MAX || height * scale > MAX) scale = Math.min(MAX / width, MAX / height);
+  if (width * want <= MAX && height * want <= MAX) return { scale: want, capped: false };
+  return { scale: Math.min(MAX / width, MAX / height), capped: true };
+}
+
+/**
+ * Rasterise an SVG string to a PNG Blob at the requested DPI (SOUL.md §13).
+ *
+ * Returns the DPI it actually produced. The cap used to be applied silently while the
+ * caller went on to name the file and the status line after the *requested* DPI, so a
+ * user who asked for 600 dpi got a file called `..._600dpi.png` that was not (AW-18).
+ */
+export async function svgToPngBlob(svg: string, width: number, height: number, dpi = 300): Promise<PngResult> {
+  const { scale, capped } = effectivePngScale(width, height, dpi);
 
   try { await document.fonts.ready; } catch { /* fonts API unavailable */ }
 
@@ -302,9 +321,10 @@ export async function svgToPngBlob(svg: string, width: number, height: number, d
     const ctx = canvas.getContext("2d")!;
     ctx.scale(scale, scale);
     ctx.drawImage(img, 0, 0);
-    return await new Promise<Blob>((resolve, reject) =>
+    const blob = await new Promise<Blob>((resolve, reject) =>
       canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("PNG encoding failed."))), "image/png")
     );
+    return { blob, dpi: Math.round(scale * 96), capped };
   } finally {
     URL.revokeObjectURL(url);
   }

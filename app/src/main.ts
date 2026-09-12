@@ -24,7 +24,8 @@ import {
   PKA_SETS, PROPERTY_SCALES, residueCharge, netCharge, isoelectricPoint, gravy,
   windowedScale, gcContent, translate, GENETIC_CODES,
 } from "./properties/scales";
-import { StructurePanel } from "./structure/panel";
+import { StructurePanel, THREE_DMOL_CITATION } from "./structure/panel";
+import { ESMFOLD_OPERATOR, type EsmFoldConsentRequest } from "./structure/fold";
 import { EXAMPLES } from "./examples";
 
 const $ = <T extends HTMLElement>(s: string) => document.querySelector(s) as T;
@@ -413,6 +414,54 @@ function wireSidebar() {
   });
 }
 
+/* ── sending data off this machine: ask first (AW-9) ──────────────────────── */
+/** Remembered for this tab only — never persisted, so a new session asks again. */
+let esmfoldConsent: "ask" | "always" = "ask";
+
+function askEsmFoldConsent(req: EsmFoldConsentRequest): Promise<boolean> {
+  if (esmfoldConsent === "always") return Promise.resolve(true);
+  $("#consentBody").innerHTML = `
+    <p class="note">No precomputed AlphaFold model was found for this sequence, so folding it
+    means <b>sending it to a third party</b>. Nothing has been sent yet.</p>
+    <div class="stat"><span>What is sent</span><b>${req.residues} residues, ungapped</b></div>
+    <div class="stat"><span>Where</span><b>${esc(req.endpoint)}</b></div>
+    <div class="stat"><span>Operated by</span><b>${esc(req.operator)}</b></div>
+    <p class="note">The sequence itself leaves this machine. If it is unpublished and you would
+    rather it did not, cancel: everything else in this tool works offline.</p>`;
+  ($("#consentRemember") as HTMLInputElement).checked = false;
+  $("#mConsent").classList.add("on");
+  return new Promise<boolean>((resolve) => {
+    const done = (ok: boolean) => {
+      if (ok && ($("#consentRemember") as HTMLInputElement).checked) esmfoldConsent = "always";
+      $("#mConsent").classList.remove("on");
+      $("#bConsentYes").onclick = null; $("#bConsentNo").onclick = null;
+      resolve(ok);
+    };
+    $("#bConsentYes").onclick = () => done(true);
+    $("#bConsentNo").onclick = () => done(false);
+  });
+}
+
+/* ── about / cite (AW-19) ─────────────────────────────────────────────────── */
+function showAbout() {
+  const row = (what: string, detail: string) =>
+    `<div class="stat"><span>${esc(what)}</span><b style="font-weight:500;text-align:right">${esc(detail)}</b></div>`;
+  $("#aboutBody").innerHTML =
+    `<p class="note">Everything this tool invokes, with the version it actually runs, so a
+     Methods section can be written from it.</p>` +
+    row("Tier 1 aligner", BIOMSA_CITATION) +
+    row("Tier 2 aligners", "kalign 3.3.1 / MUSCLE 3.8.1551 via biowasm + Aioli, self-hosted WASM (GPL — invoked, not linked)") +
+    row("Tier 3 aligners", "EMBL-EBI Job Dispatcher (Clustal Omega, MAFFT, T-Coffee) — only when you choose one") +
+    row("Conservation", "Jensen-Shannon divergence, Capra & Singh (2007) Bioinformatics 23:1875-82, with Henikoff & Henikoff (1994) position-based weighting") +
+    row("Superposition", "Kabsch/Horn quaternion fit; TM-score after Zhang & Skolnick (2004)") +
+    row("3D viewer", THREE_DMOL_CITATION) +
+    row("Structure data", "AlphaFold DB (Jumper et al. 2021; Varadi et al. 2024) and ESM Atlas / ESMFold (Lin et al. 2023) — both CC-BY-4.0, © Meta Platforms for ESM output") +
+    row("Sequence data", "UniProt / UniParc (CC-BY-4.0) when you look up an accession") +
+    `<p class="note" style="margin-top:8px">${esc(PID_DEFINITION.charAt(0).toUpperCase() + PID_DEFINITION.slice(1))}. ` +
+    `This tool contains no machine-learning model and makes no model calls.</p>`;
+  $("#mAbout").classList.add("on");
+}
+
 /* ── structure panel ──────────────────────────────────────────────────────── */
 function refreshStructRows() {
   const opts = S.rows.map((r, i) => `<option value="${i}">${esc(r.id.slice(0, 40))}</option>`).join("");
@@ -424,7 +473,9 @@ function refreshStructRows() {
 }
 const STRUCT_HELP = `<div class="note">
   <b>Get a 3D structure for any protein in your alignment.</b> Known proteins load their
-  <b>AlphaFold</b> model instantly; anything else is folded on demand with <b>ESMFold</b> (≤400 aa).
+  <b>AlphaFold</b> model instantly from a checksum lookup that never sends the sequence itself.
+  Anything else can be folded on demand with <b>ESMFold</b> (≤400 aa) — that one <b>does</b> send
+  the sequence to ${ESMFOLD_OPERATOR}, and asks you first.
   Colour it by the conservation computed from <i>your</i> alignment, then pick a second sequence and
   press <b>Superpose</b> for an RMSD measured over the columns they share, plus a TM-score.
 </div>`;
@@ -435,6 +486,7 @@ async function showStructure() {
   const info = $("#sinfo");
   try {
     panel ??= new StructurePanel($("#sview"));
+    panel.consent = askEsmFoldConsent;
     panel.colorMode = ($("#sColor") as HTMLSelectElement).value as any;
     const st = await panel.show(structRowA, S.rows[structRowA].id, S.map.ungapped[structRowA],
       S.cons.jsd, S.map, (m) => (info.innerHTML = `<div class="note">${esc(m)}</div>`));
@@ -459,6 +511,7 @@ async function compareStructures() {
   const info = $("#sinfo");
   try {
     panel ??= new StructurePanel($("#sview"));
+    panel.consent = askEsmFoldConsent;
     panel.colorMode = ($("#sColor") as HTMLSelectElement).value as any;
     const r = await panel.compare(
       structRowA, S.rows[structRowA].id, S.map.ungapped[structRowA],
@@ -469,13 +522,18 @@ async function compareStructures() {
       `<div class="pair"><b>${esc(S.rows[r.rowA].id.slice(0, 30))}</b><span class="vs">vs</span><b>${esc(S.rows[r.rowB].id.slice(0, 30))}</b></div>` +
       `<div class="chips">` +
       `<span class="chip"><b>${fmt(r.rmsd, 2)} Å</b><i>RMSD</i></span>` +
-      `<span class="chip ${r.tm >= 0.5 ? "good" : "warn"}"><b>${fmt(r.tm, 3)}</b><i>TM-score · ${esc(r.verdict)}</i></span>` +
+      `<span class="chip ${r.tm >= 0.5 ? "good" : "warn"}"><b>${fmt(r.tm, 3)}</b><i>TM-score, normalised by ${esc(S.rows[r.rowA].id.slice(0, 18))} · ${esc(r.verdict)}</i></span>` +
+      `<span class="chip"><b>${fmt(r.tmByB, 3)}</b><i>TM-score, normalised by ${esc(S.rows[r.rowB].id.slice(0, 18))}</i></span>` +
       `<span class="chip"><b>${r.pairs}</b><i>Cα pairs matched</i></span>` +
       `<span class="chip"><b>${pid}</b><i>sequence identity</i></span>` +
       (r.excluded ? `<span class="chip"><b>${r.excluded}</b><i>excluded · pLDDT &lt; 70</i></span>` : ``) +
       `</div><div class="note">RMSD is measured over exactly the columns your alignment pairs up — not a
        best fit of the algorithm's choosing. TM-score &gt; 0.5 means the same fold; ~0.17 is what two random
-       structures score. Colour by <b>backbone deviation</b> to see where they disagree.</div>`;
+       structures score. <b>This is not TM-align:</b> the superposition is the least-squares fit to your
+       alignment's columns, not the fit that maximises TM-score over a structure-derived correspondence,
+       so both numbers are lower bounds — and lower still for the residues excluded below pLDDT 70.
+       TM-score is asymmetric, so both normalisations are shown.
+       Colour by <b>backbone deviation</b> to see where they disagree.</div>`;
   } catch (e) { info.innerHTML = `<div class="note" style="color:var(--danger)">⚠ ${esc((e as Error).message)}</div>`; }
   finally { btn.disabled = false; }
 }
@@ -518,8 +576,13 @@ async function doExport(kind: string) {
       const dpi = +($("#pngDpi") as HTMLSelectElement).value;
       setStatus("Rendering PNG…");
       const f = exportFigure();
-      download(`${S.name}_${dpi}dpi.png`, await svgToPngBlob(f.svg, f.width, f.height, dpi));
-      setStatus(`Downloaded PNG at ${dpi} dpi.`, "ok");
+      // Name and announce the resolution actually produced, not the one asked for (AW-18).
+      const png = await svgToPngBlob(f.svg, f.width, f.height, dpi);
+      download(`${S.name}_${png.dpi}dpi.png`, png.blob);
+      setStatus(png.capped
+        ? `Downloaded PNG at ${png.dpi} dpi — capped below the ${dpi} dpi you asked for to stay ` +
+          `under the browser's maximum canvas dimension. Export SVG for full resolution.`
+        : `Downloaded PNG at ${png.dpi} dpi.`, png.capped ? "err" : "ok");
     }
     else if (kind === "fasta") download(`${S.name}.fasta`, toFasta(S.rows));
     else if (kind === "clustal") download(`${S.name}.aln`, toClustal(S.rows, exportHeader()));
@@ -629,6 +692,8 @@ $("#fProj").onchange = async (e) => {
   } catch (err) { setStatus(`Could not load project: ${(err as Error).message}`, "err"); }
   (e.target as HTMLInputElement).value = "";
 };
+$("#bAbout").onclick = showAbout;
+$("#bAboutClose").onclick = () => $("#mAbout").classList.remove("on");
 $("#bTheme").onclick = () => {
   const cur = document.documentElement.dataset.theme;
   document.documentElement.dataset.theme =
