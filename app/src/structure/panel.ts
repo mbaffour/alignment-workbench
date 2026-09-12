@@ -13,7 +13,7 @@
  */
 
 import type { CoordMap } from "../coords/coordmap";
-import { foldSequence, modelOffset, type FoldResult } from "./fold";
+import { foldSequence, requireModelOffset, type FoldResult } from "./fold";
 import {
   superposePairs, applyTransform, tmScore, interpretTmScore,
   caCoordinates, transformPdb, type Vec3,
@@ -100,7 +100,7 @@ export class StructurePanel {
     const st: LoadedStructure = {
       ...res,
       row,
-      offset: modelOffset(res.meta.canonicalSequence, ungappedSeq),
+      offset: requireModelOffset(res, ungappedSeq, id),
     };
     this.primary = st;
     this.secondary = null;
@@ -135,10 +135,10 @@ export class StructurePanel {
     let ref = this.primary;
     if (!ref || ref.row !== rowA) {
       const r = await foldSequence(idA, seqA, (m) => onProgress?.(`Reference: ${m}`));
-      ref = { ...r, row: rowA, offset: modelOffset(r.meta.canonicalSequence, seqA) };
+      ref = { ...r, row: rowA, offset: requireModelOffset(r, seqA, idA) };
     }
     const r2 = await foldSequence(idB, seqB, (m) => onProgress?.(`Comparison: ${m}`));
-    const mob: LoadedStructure = { ...r2, row: rowB, offset: modelOffset(r2.meta.canonicalSequence, seqB) };
+    const mob: LoadedStructure = { ...r2, row: rowB, offset: requireModelOffset(r2, seqB, idB) };
 
     onProgress?.("Superposing on shared alignment columns…");
     const caA = caCoordinates(ref.pdbText);

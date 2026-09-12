@@ -184,11 +184,25 @@ export async function foldSequence(header: string, seq: string, progress?: Progr
 
   // ── Path A: precomputed AlphaFold model
   try {
-    const accession = sniffAccession(header) ?? (await accessionFromSequence(clean, progress));
+    // An accession sniffed out of a FASTA header is a *claim*, not a fact: a row headed
+    // sp|P69905|HBA_HUMAN may carry an engineered variant, a trimmed construct or a
+    // different isoform, and fetching the wild-type model for it silently corrupts every
+    // overlay (AW-6). The MD5 path is exact by construction; the header path is checked
+    // against the row's own residues here, before the model is ever trusted.
+    const sniffed = sniffAccession(header);
+    const accession = sniffed ?? (await accessionFromSequence(clean, progress));
     if (accession) {
       const hit = await fetchAlphaFold(accession, progress);
-      if (hit) return hit;
-      progress?.(`AlphaFold DB has no model for ${accession}.`);
+      if (hit && modelOffset(hit.meta.canonicalSequence, clean) === null) {
+        progress?.(
+          `The AlphaFold model for ${accession} does not contain this row's sequence — ` +
+            `the header's accession does not match the residues. Predicting instead…`
+        );
+      } else if (hit) {
+        return hit;
+      } else {
+        progress?.(`AlphaFold DB has no model for ${accession}.`);
+      }
     }
   } catch (err) {
     // A lookup failure must never block prediction — degrade to Path B.
@@ -204,13 +218,41 @@ export async function foldSequence(header: string, seq: string, progress?: Progr
  *
  * ESMFold models are numbered 1..L of exactly the sequence submitted → offset 0.
  * AlphaFold models are numbered in UniProt numbering of the FULL CANONICAL sequence,
- * so a fragment, isoform or trimmed row has a non-zero offset. Always reconcile against
- * the canonical sequence before trusting residue numbers.
+ * so a fragment, isoform or trimmed row has a non-zero offset.
+ *
+ * Returns **null** when our row is not a substring of the canonical sequence — i.e. the
+ * reconciliation failed and there is no honest offset to report (AW-6). It used to
+ * return 0 in that case, the same value a perfect match returns, so every consumer's
+ * `resi = pos + 1 + offset` and inverse `colAt(row, resi - 1 - offset)` silently
+ * produced a wrong column↔residue correspondence: conservation painting, the column
+ * highlight, the CA-deviation colouring and the RMSD pairs all quietly off at once.
+ * As this repository's own README puts it, that "presents as 'the colours look slightly
+ * wrong', which nobody catches".
  */
-export function modelOffset(canonical: string | undefined, ours: string): number {
+export function modelOffset(canonical: string | undefined, ours: string): number | null {
   if (!canonical || canonical === ours) return 0;
   const i = canonical.indexOf(ours);
-  return i > 0 ? i : 0;
+  return i >= 0 ? i : null;
+}
+
+/**
+ * modelOffset, with the failure turned into an error the UI can show.
+ * Callers that have a structure in hand and need to map it to a row use this.
+ */
+export function requireModelOffset(res: FoldResult, ours: string, rowLabel: string): number {
+  const off = modelOffset(res.meta.canonicalSequence, ours);
+  if (off !== null) return off;
+  return failMismatch(rowLabel, res.meta.accession);
+}
+
+function failMismatch(rowLabel: string, accession?: string): never {
+  throw new Error(
+    `The model fetched for "${rowLabel}"${accession ? ` (${accession})` : ""} does not contain ` +
+      `this row's sequence, so its residue numbering cannot be reconciled with the alignment. ` +
+      `This usually means the accession in the FASTA header belongs to a different isoform, a ` +
+      `construct or a variant. Remove the accession from the header to fold this sequence ` +
+      `directly instead.`
+  );
 }
 
 /** Confidence band for a pLDDT value, rescaling ESMFold's 0–1 to 0–100 first. */

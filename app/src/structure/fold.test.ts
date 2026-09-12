@@ -3,6 +3,7 @@ import { md5 } from "./md5";
 import {
   sniffAccession,
   modelOffset,
+  requireModelOffset,
   plddtBand,
   plddtByResidue,
   ESMFOLD_ALPHABET,
@@ -65,8 +66,37 @@ describe("modelOffset — AlphaFold numbering reconciliation", () => {
     expect(modelOffset(HBA_HUMAN, fragment)).toBe(20);
   });
 
-  it("falls back to zero when the fragment is not found", () => {
-    expect(modelOffset(HBA_HUMAN, "WWWWWWWWWW")).toBe(0);
+  it("is zero when our row is a prefix of the canonical sequence", () => {
+    expect(modelOffset(HBA_HUMAN, HBA_HUMAN.slice(0, 40))).toBe(0);
+  });
+
+  it("returns null rather than a plausible zero when the row is not in the model (AW-6)", () => {
+    // Returning 0 here is indistinguishable from a perfect match, and every consumer
+    // then computes resi = pos + 1 + offset against the wrong numbering.
+    expect(modelOffset(HBA_HUMAN, "WWWWWWWWWW")).toBeNull();
+    // A single engineered substitution is enough to miss — which is correct.
+    const variant = "W" + HBA_HUMAN.slice(1);
+    expect(modelOffset(HBA_HUMAN, variant)).toBeNull();
+  });
+});
+
+describe("requireModelOffset — refusing to map a mismatched model (AW-6)", () => {
+  const result = (canonicalSequence: string, accession = "P69905") =>
+    ({ pdbText: "", source: "afdb", plddtScale: 100, provenance: "", meta: { accession, canonicalSequence } }) as any;
+
+  it("returns the offset when the reconciliation succeeds", () => {
+    expect(requireModelOffset(result(HBA_HUMAN), HBA_HUMAN.slice(20, 80), "row")).toBe(20);
+  });
+
+  it("throws an explanation naming the row and the accession when it fails", () => {
+    expect(() => requireModelOffset(result(HBA_HUMAN), "WWWWWWWWWW", "sp|P69905|HBA_HUMAN"))
+      .toThrow(/does not contain/);
+    expect(() => requireModelOffset(result(HBA_HUMAN), "WWWWWWWWWW", "sp|P69905|HBA_HUMAN"))
+      .toThrow(/P69905/);
+  });
+
+  it("allows an ESMFold result, which carries no canonical sequence", () => {
+    expect(requireModelOffset({ meta: {} } as any, "WWWW", "row")).toBe(0);
   });
 });
 
