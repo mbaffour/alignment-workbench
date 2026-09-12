@@ -95,14 +95,49 @@ describe("weighting changes the answer — the reason it is non-negotiable", () 
 });
 
 describe("Jensen-Shannon divergence", () => {
+  /**
+   * The background is the one from Capra & Singh's own score_conservation.py. Asserting
+   * the values it produces, rather than feeding the table in as both p and q (which
+   * passes for any table whatsoever, and did), is what would have caught AW-2: these
+   * numbers were computed from the published table by an independent implementation of
+   *   JSD = λ·Σ pᵢlog₂(pᵢ/rᵢ) + (1−λ)·Σ qᵢlog₂(qᵢ/rᵢ),  r = λp + (1−λ)q.
+   */
+  it("uses the published Capra & Singh BLOSUM62 background", () => {
+    const published: Record<string, number> = {
+      A: 0.078, R: 0.051, N: 0.041, D: 0.052, C: 0.024, Q: 0.034, E: 0.059, G: 0.083,
+      H: 0.025, I: 0.062, L: 0.092, K: 0.056, M: 0.024, F: 0.044, P: 0.043, S: 0.059,
+      T: 0.055, W: 0.014, Y: 0.034, V: 0.072,
+    };
+    const total = Object.values(published).reduce((a, b) => a + b, 0);
+    expect(total).toBeCloseTo(1.002, 6); // 3-dp rounding, not a different table
+    expect(Object.keys(BLOSUM62_BG).sort()).toEqual(Object.keys(published).sort());
+    for (const aa of Object.keys(published))
+      expect(BLOSUM62_BG[aa]).toBeCloseTo(published[aa] / total, 9);
+  });
+
+  it("returns the known value for a pure column", () => {
+    const known: Record<string, number> = {
+      G: 0.789001, W: 0.946808, L: 0.772658, P: 0.870922, C: 0.918041,
+    };
+    for (const [aa, expected] of Object.entries(known)) {
+      const [col] = compositionMatrix([aa, aa, aa, aa]);
+      expect(jensenShannon(col, BLOSUM62_BG, 0.5, false)).toBeCloseTo(expected, 6);
+    }
+  });
+
+  it("returns the known value for a two-residue column", () => {
+    const [col] = compositionMatrix(["A", "W"]);
+    expect(jensenShannon(col, BLOSUM62_BG, 0.5, false)).toBeCloseTo(0.788973, 6);
+  });
+
   it("is 0 when the column matches the background exactly", () => {
     const counts = { counts: { ...BLOSUM62_BG }, weighted: { ...BLOSUM62_BG }, gaps: 0, depth: 1, occupancy: 1 };
     expect(jensenShannon(counts as any, BLOSUM62_BG, 0.5, false)).toBeCloseTo(0, 6);
   });
 
   it("is high for a column dominated by a rare residue", () => {
-    const [rare] = compositionMatrix(["W", "W", "W", "W"]); // W background 0.013
-    const [common] = compositionMatrix(["L", "L", "L", "L"]); // L background 0.096
+    const [rare] = compositionMatrix(["W", "W", "W", "W"]); // W background 0.014
+    const [common] = compositionMatrix(["L", "L", "L", "L"]); // L background 0.092
     const jRare = jensenShannon(rare, BLOSUM62_BG, 0.5, false);
     const jCommon = jensenShannon(common, BLOSUM62_BG, 0.5, false);
     expect(jRare).toBeGreaterThan(jCommon);

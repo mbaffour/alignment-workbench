@@ -17,9 +17,14 @@ const CLUSTAL: Record<string, string> = {
   N: "#15c015", Q: "#15c015", S: "#15c015", T: "#15c015",
   G: "#f09048", P: "#c0c000", H: "#15a4a4", Y: "#15a4a4",
 };
+/**
+ * Zappo. The positive group is K, R **and H** (blue); the negative group is D and E
+ * (red). His used to be given the negative colour here and in msa-lite.html (AW-3),
+ * which shipped into exported figures.
+ */
 const ZAPPO: Record<string, string> = {
   A: "#ffafaf", I: "#ffafaf", L: "#ffafaf", M: "#ffafaf", V: "#ffafaf",
-  F: "#ffc800", W: "#ffc800", Y: "#ffc800", H: "#ff0000", K: "#6464ff", R: "#6464ff",
+  F: "#ffc800", W: "#ffc800", Y: "#ffc800", H: "#6464ff", K: "#6464ff", R: "#6464ff",
   D: "#ff0000", E: "#ff0000", S: "#00ff00", T: "#00ff00", N: "#00ff00", Q: "#00ff00",
   G: "#ff00ff", P: "#ff00ff", C: "#ffff00",
 };
@@ -29,7 +34,13 @@ const TAYLOR: Record<string, string> = {
   Y: "#00ffcc", N: "#cc00ff", Q: "#ff00cc", D: "#ff0000", E: "#ff0066", K: "#6600ff",
   R: "#0000ff", H: "#0066ff",
 };
-const NUC: Record<string, string> = { A: "#64f73f", C: "#3c88ee", G: "#eb413c", T: "#ffb340", U: "#ffb340" };
+/**
+ * Jalview's nucleotide palette, verified against jalview.org/help/html/colourSchemes/
+ * nucleotide.html: A #64F73F, C #FFB340, G #EB413C, T/U #3C88EE. C and T used to be
+ * transposed (AW-4), so a DNA figure from this tool read C and T backwards against every
+ * other viewer.
+ */
+const NUC: Record<string, string> = { A: "#64f73f", C: "#ffb340", G: "#eb413c", T: "#3c88ee", U: "#3c88ee" };
 const PURINE = (r: string) => ("AG".includes(r) ? "#ff83fa" : "CTU".includes(r) ? "#40e0d0" : null);
 
 export const PROTEIN_SCHEMES = ["clustal", "zappo", "taylor", "identity", "conservation", "none"] as const;
