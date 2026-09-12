@@ -1,0 +1,145 @@
+import { describe, it, expect } from "vitest";
+import {
+  parseFasta, parseFastaChecked, parseClustal, parseAny, parseAnyChecked,
+  toFasta, toClustal, toPhylipChecked, detectAlphabet, wrapSeq, type Row,
+} from "./fasta";
+
+const R = (id: string, seq: string, desc = ""): Row => ({ id, desc, seq });
+
+describe("parseFasta", () => {
+  it("splits the header on the first whitespace", () => {
+    const [r] = parseFasta(">sp|P69905|HBA_HUMAN Hemoglobin subunit alpha\nMVLS\n");
+    expect(r.id).toBe("sp|P69905|HBA_HUMAN");
+    expect(r.desc).toBe("Hemoglobin subunit alpha");
+    expect(r.seq).toBe("MVLS");
+  });
+
+  it("joins wrapped sequence lines and tolerates CRLF", () => {
+    expect(parseFasta(">a\r\nMVL\r\nSPA\r\n")[0].seq).toBe("MVLSPA");
+  });
+
+  it("drops records with no residues", () => {
+    expect(parseFasta(">empty\n>a\nMVLS\n")).toHaveLength(1);
+  });
+
+  it("keeps gap characters so pre-aligned input round-trips", () => {
+    expect(parseFasta(">a\nMV-L.S~P\n")[0].seq).toBe("MV-L.S~P");
+  });
+});
+
+describe("parseFasta — NCBI-style numbered and blocked input (AW-14)", () => {
+  it("strips digits and spaces instead of turning them into residues and gaps", () => {
+    const { rows, warnings } = parseFastaChecked(">a\n   1 MVLSPADKTN VKAAWGKVGA\n  21 HAGEYGAEAL\n");
+    expect(rows[0].seq).toBe("MVLSPADKTNVKAAWGKVGAHAGEYGAEAL");
+    expect(warnings.some((w) => w.kind === "stripped-characters")).toBe(true);
+  });
+
+  it("says nothing when there was nothing to strip", () => {
+    expect(parseFastaChecked(">a\nMVLS\n").warnings).toHaveLength(0);
+  });
+});
+
+describe("duplicate identifiers are reported, not hidden (AW-14)", () => {
+  it("warns and names the duplicate", () => {
+    const { rows, warnings } = parseFastaChecked(">dup\nMVLS\n>dup\nMVLT\n");
+    expect(rows).toHaveLength(2);
+    const w = warnings.find((x) => x.kind === "duplicate-id");
+    expect(w?.message).toContain('"dup"');
+  });
+
+  it("keeps both rows rather than collapsing them", () => {
+    const rows = parseFasta(">dup\nMVLS\n>dup\nMVLT\n");
+    expect(rows.map((r) => r.seq)).toEqual(["MVLS", "MVLT"]);
+  });
+});
+
+describe("ragged alignment input (AW-14)", () => {
+  it("warns when rows that look aligned are not the same length", () => {
+    const { warnings } = parseFastaChecked(">a\n" + "A".repeat(100) + "\n>b\n" + "A".repeat(99) + "\n");
+    expect(warnings.some((w) => w.kind === "ragged")).toBe(true);
+  });
+
+  it("does not warn about ordinary unaligned input of differing lengths", () => {
+    const { warnings } = parseFastaChecked(">a\nMVLSPADKTN\n>b\nMV\n");
+    expect(warnings.some((w) => w.kind === "ragged")).toBe(false);
+  });
+});
+
+describe("parseClustal", () => {
+  it("reassembles interleaved blocks in first-seen order", () => {
+    const txt = [
+      "CLUSTAL W (1.81) multiple sequence alignment", "",
+      "a    MVLS", "b    MV-S", "     ** *", "",
+      "a    PADK", "b    PA-K", "     ** *", "",
+    ].join("\n");
+    expect(parseClustal(txt)).toEqual([R("a", "MVLSPADK"), R("b", "MV-SPA-K")]);
+  });
+});
+
+describe("parseAny", () => {
+  it("sniffs FASTA from content", () => {
+    expect(parseAny(">a\nMVLS\n")[0].id).toBe("a");
+  });
+  it("sniffs Clustal from its banner", () => {
+    expect(parseAny("CLUSTAL W\n\na    MVLS\n")[0].seq).toBe("MVLS");
+  });
+  it("treats bare lines as one sequence each", () => {
+    expect(parseAny("MVLS\nMVLT\n").map((r) => r.id)).toEqual(["seq1", "seq2"]);
+  });
+  it("returns nothing for empty input", () => {
+    expect(parseAnyChecked("   ").rows).toHaveLength(0);
+  });
+});
+
+describe("writers", () => {
+  const rows = [R("a", "MVLSPADK", "alpha"), R("b", "MV-SPA-K")];
+
+  it("round-trips through FASTA", () => {
+    expect(parseFasta(toFasta(rows))).toEqual(rows);
+  });
+
+  it("wraps long sequences at 60 columns", () => {
+    expect(wrapSeq("A".repeat(130))).toEqual(["A".repeat(60), "A".repeat(60), "A".repeat(10)]);
+  });
+
+  it("writes a Clustal file that parses back to the same alignment", () => {
+    expect(parseClustal(toClustal(rows))).toEqual(rows.map((r) => R(r.id, r.seq)));
+  });
+
+  it("carries provenance header lines into the Clustal output", () => {
+    expect(toClustal(rows, "# engine: something\n")).toContain("# engine: something");
+  });
+
+  it("reports Phylip 10-character identifier collisions (AW-20)", () => {
+    const long = [R("HBA_HUMAN_variant_1", "MVLS"), R("HBA_HUMAN_variant_2", "MVLT")];
+    const { text, collisions } = toPhylipChecked(long);
+    expect(text).toContain(" 2 4");
+    expect(collisions).toEqual([["HBA_HUMAN_variant_1", "HBA_HUMAN_variant_2"]]);
+  });
+
+  it("reports no collision when the truncated names stay distinct", () => {
+    expect(toPhylipChecked([R("alpha", "MVLS"), R("beta", "MVLT")]).collisions).toHaveLength(0);
+  });
+});
+
+describe("detectAlphabet", () => {
+  it("calls plain DNA DNA", () => {
+    expect(detectAlphabet([R("a", "ACGTACGTACGT")])).toEqual({ isProtein: false, ntType: "dna" });
+  });
+  it("calls U-bearing sequence RNA", () => {
+    expect(detectAlphabet([R("a", "ACGUACGUACGU")]).ntType).toBe("rna");
+  });
+  it("calls a globin protein", () => {
+    expect(detectAlphabet([R("a", "MVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHF")]).isProtein).toBe(true);
+  });
+  it("still calls IUPAC-ambiguity-rich DNA DNA (AW-23)", () => {
+    // R/Y/S/W/K/M are also amino-acid letters, so they must not push this to protein.
+    expect(detectAlphabet([R("a", "ACGTRYSWKMACGTRYSWKMACGTNNNN")]).isProtein).toBe(false);
+  });
+  it("does not mistake a protein for DNA because of shared letters", () => {
+    expect(detectAlphabet([R("a", "MEEPQSDPSVEPPLSQETFSDLWKLLPENNVLSPLPSQAMDDLMLSPDDIEQWFTEDPGP")]).isProtein).toBe(true);
+  });
+  it("defaults to protein for empty input", () => {
+    expect(detectAlphabet([])).toEqual({ isProtein: true, ntType: "dna" });
+  });
+});

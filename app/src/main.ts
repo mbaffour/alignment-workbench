@@ -7,12 +7,18 @@
  */
 
 import { CoordMap, rectangularise } from "./coords/coordmap";
+import {
+  parseFasta, parseAnyChecked, toFasta, toClustal, toPhylipChecked, detectAlphabet, type Row,
+} from "./io/fasta";
+import { identityMatrix, meanIdentity, PID_DEFINITION } from "./analysis/identity";
 import { computeConservation, informationContent, type ConservationResult } from "./analysis/conservation";
 import {
   alignmentToSVG, svgToPngBlob, PROTEIN_SCHEMES, NUCLEOTIDE_SCHEMES, SCHEME_LABELS,
   diverging, viridis, type Track,
 } from "./render/svg";
 import { WASM_ENGINES, alignWithWasm, recommendAligner, inputStats, type WasmTool } from "./engines/wasm";
+import { reattachAligned, degap } from "./engines/reattach";
+import { alignWithBiomsa, biomsaProvenance, BIOMSA_LABEL, BIOMSA_CITATION } from "./engines/builtin";
 import { EBI_TOOLS, runEbiAlignment, getContactEmail, setContactEmail, isValidEmail, type EbiTool } from "./engines/ebi";
 import {
   PKA_SETS, PROPERTY_SCALES, residueCharge, netCharge, isoelectricPoint, gravy,
@@ -20,8 +26,6 @@ import {
 } from "./properties/scales";
 import { StructurePanel } from "./structure/panel";
 import { EXAMPLES } from "./examples";
-
-interface Row { id: string; desc: string; seq: string }
 
 const $ = <T extends HTMLElement>(s: string) => document.querySelector(s) as T;
 const esc = (s: string) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]!));
@@ -35,6 +39,8 @@ const S = {
   isProtein: true,
   ntType: "dna" as "dna" | "rna",
   aligned: false,
+  /** Which engine produced the current alignment — stamped into every export header. */
+  engineUsed: null as string | null,
   name: "alignment",
   view: {
     scheme: "clustal",
@@ -61,99 +67,14 @@ let lastFigure: { svg: string; width: number; height: number } | null = null;
 
 const setStatus = (m: string, k: "" | "ok" | "err" = "") => { const e = $("#status"); e.textContent = m; e.className = k; };
 
-/* ── sequence IO ──────────────────────────────────────────────────────────── */
-function parseFasta(text: string): Row[] {
-  const out: Row[] = [];
-  let cur: Row | null = null;
-  for (const line of text.replace(/\r\n?/g, "\n").split("\n")) {
-    if (line.startsWith(">")) {
-      if (cur) out.push(cur);
-      const h = line.slice(1).trim(), sp = h.search(/\s/);
-      cur = { id: sp < 0 ? h : h.slice(0, sp), desc: sp < 0 ? "" : h.slice(sp + 1), seq: "" };
-    } else if (cur) cur.seq += line.trim();
-  }
-  if (cur) out.push(cur);
-  return out.filter((r) => r.seq.length);
-}
-function parseClustal(text: string): Row[] {
-  const map = new Map<string, string>(), order: string[] = [];
-  for (const line of text.replace(/\r\n?/g, "\n").split("\n").slice(1)) {
-    if (!line.trim() || /^[\s*:.]+$/.test(line)) continue;
-    const m = line.match(/^(\S+)\s+([A-Za-z\-.*]+)\s*\d*\s*$/);
-    if (!m) continue;
-    if (!map.has(m[1])) { map.set(m[1], ""); order.push(m[1]); }
-    map.set(m[1], map.get(m[1])! + m[2]);
-  }
-  return order.map((id) => ({ id, desc: "", seq: map.get(id)! }));
-}
-function parseAny(text: string): Row[] {
-  const t = text.trim();
-  if (!t) return [];
-  if (t[0] === ">") return parseFasta(t);
-  if (/^CLUSTAL|^MUSCLE|^MAFFT/i.test(t)) return parseClustal(t);
-  if (t.includes(">")) return parseFasta(t.slice(t.indexOf(">")));
-  return t.split("\n").filter((l) => l.trim()).map((l, i) => ({ id: `seq${i + 1}`, desc: "", seq: l.trim() }));
-}
-const wrapSeq = (s: string, w = 60) => s.match(new RegExp(`.{1,${w}}`, "g")) ?? [""];
-const toFasta = (rows: Row[]) =>
-  rows.map((r) => `>${r.id}${r.desc ? " " + r.desc : ""}\n${wrapSeq(r.seq).join("\n")}`).join("\n") + "\n";
-function toClustal(rows: Row[]): string {
-  const w = 60, L = rows.length ? rows[0].seq.length : 0;
-  const nw = Math.max(16, ...rows.map((r) => r.id.length + 2));
-  let s = "CLUSTAL W (1.81) multiple sequence alignment — MSA Alignment Workbench\n\n";
-  for (let i = 0; i < L; i += w) {
-    for (const r of rows) s += r.id.padEnd(nw) + r.seq.slice(i, i + w) + "\n";
-    s += "\n";
-  }
-  return s;
-}
-function toPhylip(rows: Row[]): string {
-  const L = rows.length ? rows[0].seq.length : 0;
-  return ` ${rows.length} ${L}\n` + rows.map((r) => r.id.slice(0, 10).padEnd(10) + r.seq).join("\n") + "\n";
-}
-
-function detectAlphabet(rows: Row[]): { isProtein: boolean; ntType: "dna" | "rna" } {
-  let nt = 0, tot = 0, u = 0, t = 0;
-  for (const r of rows) for (const c of r.seq.toUpperCase()) {
-    if ("-.~ ".includes(c)) continue;
-    tot++;
-    if ("ACGTUN".includes(c)) nt++;
-    if (c === "U") u++; if (c === "T") t++;
-  }
-  if (tot === 0) return { isProtein: true, ntType: "dna" };
-  if (nt / tot >= 0.85) return { isProtein: false, ntType: u > t ? "rna" : "dna" };
-  return { isProtein: true, ntType: "dna" };
-}
-
 /* ── analysis ─────────────────────────────────────────────────────────────── */
-function identityMatrix(rows: Row[]): number[][] {
-  const n = rows.length, L = n ? rows[0].seq.length : 0;
-  const M = Array.from({ length: n }, () => new Array(n).fill(100));
-  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
-    let same = 0, valid = 0;
-    for (let c = 0; c < L; c++) {
-      const a = rows[i].seq[c], b = rows[j].seq[c];
-      if (!a || !b || "-.~ ".includes(a) || "-.~ ".includes(b)) continue;
-      valid++; if (a.toUpperCase() === b.toUpperCase()) same++;
-    }
-    M[i][j] = M[j][i] = valid ? (100 * same) / valid : 0;
-  }
-  return M;
-}
-const meanIdentity = (M: number[][]) => {
-  const n = M.length; if (n < 2) return 100;
-  let s = 0, k = 0;
-  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) { s += M[i][j]; k++; }
-  return s / k;
-};
-
 function recompute() {
   if (!S.rows.length) { S.map = null; S.cons = null; S.pim = null; return; }
   const rect = rectangularise(S.rows.map((r) => r.seq));
   S.rows.forEach((r, i) => (r.seq = rect[i]));
   S.map = new CoordMap(rect);
   S.cons = computeConservation(rect, { alphabetSize: S.isProtein ? 20 : 4 });
-  S.pim = S.rows.length <= 400 ? identityMatrix(S.rows) : null;
+  S.pim = S.rows.length <= 400 ? identityMatrix(S.rows.map((r) => r.seq)) : null;
 }
 
 /** Consensus residue + fraction per column, derived from the shared composition matrix. */
@@ -286,7 +207,7 @@ function populateEngines() {
   const sel = $<HTMLSelectElement>("#engine");
   const o = (v: string, l: string) => `<option value="${v}">${l}</option>`;
   sel.innerHTML =
-    o("builtin", "Built-in progressive — instant, offline") +
+    o("builtin", `${BIOMSA_LABEL} — bundled, instant, offline`) +
     WASM_ENGINES.map((e) => o(`wasm:${e.id}`, `${e.label} — in-browser WebAssembly`)).join("") +
     EBI_TOOLS.map((t) => o(`ebi:${t.id}`, `${t.label} — runs at EMBL-EBI`)).join("");
   sel.onchange = onEngineChange;
@@ -312,25 +233,32 @@ async function runAlignment() {
   btn.disabled = true;
   const t0 = performance.now();
   try {
+    // Degap ONCE, here, so every tier receives identical input (AW-12). Pressing Align a
+    // second time, or aligning a file that is already an alignment, otherwise fed gap
+    // characters to engines that variously strip them, score them or reject them.
+    const input: Row[] = S.rows.map((r) => ({ ...r, seq: degap(r.seq) }));
     let aligned: string[];
     if (engine === "builtin") {
-      setStatus("Aligning in this tab…");
-      const biomsa = (await import("biomsa")).default;
-      aligned = await biomsa.align(S.rows.map((r) => r.seq.replace(/[-.~\s]/g, "").toUpperCase()),
-        { type: S.isProtein ? "amino" : "nucleic" });
+      setStatus(`Aligning in this tab with ${BIOMSA_LABEL}…`);
+      aligned = await alignWithBiomsa(input.map((r) => r.seq), S.isProtein);
+      if (aligned.length !== input.length)
+        throw new Error(`${BIOMSA_LABEL} returned ${aligned.length} sequences for the ${input.length} that were sent.`);
     } else if (engine.startsWith("wasm:")) {
-      const out = await alignWithWasm(engine.slice(5) as WasmTool, toFasta(S.rows), { onProgress: setStatus });
-      aligned = reorderLike(parseFasta(out));
+      const out = await alignWithWasm(engine.slice(5) as WasmTool, toFasta(input), { onProgress: setStatus });
+      aligned = reattachAligned(input, parseFasta(out));
     } else {
       const email = getContactEmail();
       if (!isValidEmail(email)) { setStatus("EMBL-EBI needs a contact email — add one in the sidebar.", "err"); btn.disabled = false; return; }
-      const res = await runEbiAlignment(engine.slice(4) as EbiTool, toFasta(S.rows), {
+      const res = await runEbiAlignment(engine.slice(4) as EbiTool, toFasta(input), {
         email, stype: S.isProtein ? "protein" : "dna",
         onProgress: (st, secs) => setStatus(`EMBL-EBI job ${st.toLowerCase()} — ${secs}s elapsed…`),
       });
-      aligned = reorderLike(parseFasta(res.alignment));
+      aligned = reattachAligned(input, parseFasta(res.alignment));
     }
-    S.rows.forEach((r, i) => (r.seq = aligned[i] ?? r.seq));
+    S.rows.forEach((r, i) => (r.seq = aligned[i]));
+    S.engineUsed = engine === "builtin" ? BIOMSA_LABEL
+      : engine.startsWith("wasm:") ? `${engine.slice(5)} (WebAssembly, in this browser)`
+      : `${engine.slice(4)} at EMBL-EBI`;
     S.aligned = true;
     recompute();
     S.map!.validate();
@@ -342,11 +270,6 @@ async function runAlignment() {
     setStatus((e as Error).message, "err");
   } finally { btn.disabled = false; }
 }
-function reorderLike(got: Row[]): string[] {
-  const byId = new Map(got.map((r) => [r.id, r.seq]));
-  return S.rows.map((r) => byId.get(r.id) ?? got.shift()?.seq ?? r.seq);
-}
-
 /* ── sidebar ──────────────────────────────────────────────────────────────── */
 function buildSidebar() {
   if (!S.rows.length) {
@@ -383,9 +306,11 @@ function buildSidebar() {
       <div class="stat"><span>Columns</span><b>${S.map.length}</b></div>
       <div class="stat"><span>Type</span><b>${S.isProtein ? "Protein" : S.ntType.toUpperCase()}</b></div>
       <div class="stat"><span>Mean pairwise identity</span><b>${S.pim ? fmt(meanIdentity(S.pim), 1) + "%" : "–"}</b></div>
+      <div class="stat"><span>Engine</span><b>${esc(S.engineUsed ?? "—")}</b></div>
       <div class="stat"><span>Gap fraction</span><b>${fmt(100 * (1 - occ), 1)}%</b></div>
       <div class="stat"><span>Mean conservation</span><b>${fmt(mean(S.cons.jsd), 3)}</b></div>
       <p class="note" style="margin-top:7px">${esc(S.cons.label)}</p>
+      <p class="note">${esc(PID_DEFINITION.charAt(0).toUpperCase() + PID_DEFINITION.slice(1))}.</p>
     </div></details>`;
   }
 
@@ -563,6 +488,24 @@ function download(name: string, data: string | Blob, type = "text/plain;charset=
   a.href = url; a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
+/**
+ * RFC-4180 quoting, plus a leading apostrophe on the four characters that make a
+ * spreadsheet treat a sequence id as a formula (AW-20).
+ */
+function csvField(v: string): string {
+  const s = /^[=+\-@]/.test(v) ? "'" + v : v;
+  return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+
+/** Provenance every text export carries: what made this alignment, and with what. */
+function exportHeader(): string {
+  const engine = S.engineUsed ?? (S.aligned ? "loaded pre-aligned; not aligned by this tool" : "not aligned");
+  return `# MSA Alignment Workbench — ${S.name}\n` +
+    `# alignment engine: ${engine}\n` +
+    (S.engineUsed === BIOMSA_LABEL ? `# ${biomsaProvenance(S.isProtein)}\n` : "") +
+    `# ${PID_DEFINITION}\n`;
+}
+
 /** Figures always export on a light theme — a white background is what a paper wants. */
 const exportFigure = () => alignmentToSVG(S.rows, figureOptions("light"));
 
@@ -579,11 +522,17 @@ async function doExport(kind: string) {
       setStatus(`Downloaded PNG at ${dpi} dpi.`, "ok");
     }
     else if (kind === "fasta") download(`${S.name}.fasta`, toFasta(S.rows));
-    else if (kind === "clustal") download(`${S.name}.aln`, toClustal(S.rows));
-    else if (kind === "phylip") download(`${S.name}.phy`, toPhylip(S.rows));
+    else if (kind === "clustal") download(`${S.name}.aln`, toClustal(S.rows, exportHeader()));
+    else if (kind === "phylip") {
+      const { text, collisions } = toPhylipChecked(S.rows);
+      download(`${S.name}.phy`, text);
+      if (collisions.length)
+        return setStatus(`Downloaded — but Phylip's 10-character name limit made ` +
+          `${collisions.map((g) => g.join(" / ")).join("; ")} indistinguishable.`, "err");
+    }
     else if (kind === "csv") {
       const alpha = S.isProtein ? 20 : 4;
-      let csv = `# ${S.cons.label}\ncolumn,occupancy,entropy_bits,entropy_conservation,jsd,information_bits\n`;
+      let csv = exportHeader() + `# ${S.cons.label}\ncolumn,occupancy,entropy_bits,entropy_conservation,jsd,information_bits\n`;
       for (let c = 0; c < S.map.length; c++)
         csv += [c + 1, S.cons.occupancy[c].toFixed(4), S.cons.entropy[c].toFixed(4),
                 S.cons.entropyConservation[c].toFixed(4), S.cons.jsd[c].toFixed(4),
@@ -592,14 +541,15 @@ async function doExport(kind: string) {
     }
     else if (kind === "pim") {
       if (!S.pim) return setStatus("Identity matrix not computed (over 400 sequences).", "err");
-      let csv = "sequence," + S.rows.map((r) => r.id).join(",") + "\n";
-      S.pim.forEach((row, i) => (csv += S.rows[i].id + "," + row.map((x) => x.toFixed(2)).join(",") + "\n"));
+      let csv = exportHeader() + "sequence," + S.rows.map((r) => csvField(r.id)).join(",") + "\n";
+      S.pim.forEach((row, i) => (csv += csvField(S.rows[i].id) + "," + row.map((x) => x.toFixed(2)).join(",") + "\n"));
       download(`${S.name}_identity.csv`, csv, "text/csv");
     }
     else if (kind === "proj") {
       download(`${S.name}.msaproj.json`, JSON.stringify({
         schemaVersion: 1, tool: "MSA Alignment Workbench", created: new Date().toISOString(),
         isProtein: S.isProtein, ntType: S.ntType, aligned: S.aligned, name: S.name,
+        engine: S.engineUsed, pidDefinition: PID_DEFINITION, citations: [BIOMSA_CITATION],
         sequences: S.rows, view: S.view,
       }, null, 1), "application/json");
     }
@@ -609,9 +559,10 @@ async function doExport(kind: string) {
 
 /* ── loading ──────────────────────────────────────────────────────────────── */
 function load(text: string, name = "alignment") {
-  const rows = parseAny(text);
+  const { rows, warnings } = parseAnyChecked(text);
   if (!rows.length) return setStatus("No sequences found in that input.", "err");
   S.rows = rows;
+  S.engineUsed = null;
   S.name = name.replace(/\.[^.]+$/, "");
   const a = detectAlphabet(rows);
   S.isProtein = a.isProtein; S.ntType = a.ntType;
@@ -629,9 +580,13 @@ function load(text: string, name = "alignment") {
   ($("#engine") as HTMLSelectElement).value = map[rec.engine] ?? "builtin";
   onEngineChange();
   buildSidebar(); render(); updatePill();
-  setStatus(S.aligned
+  const loaded = S.aligned
     ? `Loaded ${rows.length} sequences — already aligned (${S.map!.length} columns).`
-    : `Loaded ${rows.length} sequences (mean length ${Math.round(st.meanLength)}) — press Align.`, "ok");
+    : `Loaded ${rows.length} sequences (mean length ${Math.round(st.meanLength)}) — press Align.`;
+  // Silent data corruption is the thing this tool most needs not to do: say what was
+  // dropped, duplicated or padded rather than quietly fixing it up (AW-14).
+  setStatus(warnings.length ? `${loaded} ⚠ ${warnings.map((w) => w.message).join(" ")}` : loaded,
+            warnings.length ? "err" : "ok");
 }
 
 /* ── wiring ───────────────────────────────────────────────────────────────── */
