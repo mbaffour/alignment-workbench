@@ -1322,9 +1322,19 @@ async function exportPNG(dpi){
   cv.toBlob(b=>{ download((S.sourceName||"alignment")+"_"+Math.round(scale*96)+"dpi.png",b);
                  setStatus("Exported PNG.","ok"); },"image/png");
 }
+/* RFC-4180 quoting, and defuse the four characters Excel reads as a formula (AW-20). */
+function csvField(v){ v=String(v); if(/^[=+\-@]/.test(v)) v="'"+v; return /[",\n\r]/.test(v) ? '"'+v.replace(/"/g,'""')+'"' : v; }
+/* Every CSV states its definitions in the header — a bare number is not reproducible (AW-10). */
+const PID_DEFINITION = "percent identity = identical residues / columns where neither sequence has a gap";
+function csvHeader(){
+  return `# MSA Workbench Lite — ${S.sourceName||"alignment"}\n`+
+         `# alignment engine: built-in progressive (k-mer distances, UPGMA guide tree, Gotoh affine profile/profile)\n`+
+         `# ${PID_DEFINITION}\n`+
+         `# conservation = ${S.ana? "normalised Shannon entropy, gaps "+S.view.gapPolicy : "n/a"}\n`;
+}
 function exportColumnCSV(){
   const a=S.ana;
-  let s="column,consensus,consensus_fraction,conservation,entropy_bits,occupancy,info_content_bits,depth,gaps\n";
+  let s=csvHeader()+"column,consensus,consensus_fraction,conservation,entropy_bits,occupancy,info_content_bits,depth,gaps\n";
   for(let c=0;c<a.L;c++)
     s+=[c+1,a.consensus[c],a.consFrac[c].toFixed(4),a.conservation[c].toFixed(4),
         a.entropy[c].toFixed(4),a.occupancy[c].toFixed(4),a.infoContent[c].toFixed(4),
@@ -1333,8 +1343,8 @@ function exportColumnCSV(){
 }
 function exportPIM(){
   if(!S.pim){ setStatus("Identity matrix not computed (over 400 sequences).","err"); return; }
-  let s="sequence,"+S.rows.map(r=>r.id).join(",")+"\n";
-  S.pim.forEach((row,i)=>{ s+=S.rows[i].id+","+Array.from(row).map(v=>v.toFixed(2)).join(",")+"\n"; });
+  let s=csvHeader()+"sequence,"+S.rows.map(r=>csvField(r.id)).join(",")+"\n";
+  S.pim.forEach((row,i)=>{ s+=csvField(S.rows[i].id)+","+Array.from(row).map(v=>v.toFixed(2)).join(",")+"\n"; });
   download((S.sourceName||"alignment")+"_identity.csv",s,"text/csv");
 }
 function exportProject(){
@@ -1389,7 +1399,8 @@ const ESM_OK=/^[ACDEFGHIKLMNPQRSTVWYBJXZ]+$/;   // U and O are rejected by the s
 
 async function accessionFor(id,seq,log){
   const m = id.match(/\b(?:sp|tr)\|([A-Z0-9]{6,10})\|/i) ||
-            id.match(/^([OPQ][0-9][A-Z0-9]{3}[0-9]|[A-NR-Z][0-9][A-Z][A-Z0-9]{2}[0-9])$/i);
+            /* 6- and 10-character UniProt accessions, matching app/src/structure/fold.ts (AW-23) */
+            id.match(/^([OPQ][0-9][A-Z0-9]{3}[0-9]|[A-NR-Z][0-9](?:[A-Z][A-Z0-9]{2}[0-9]){1,2})$/i);
   if(m){ log("Accession from header: "+m[1].toUpperCase()); return m[1].toUpperCase(); }
   log("Hashing sequence and querying UniParc…");
   const h=md5(seq.toUpperCase());

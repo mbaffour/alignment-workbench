@@ -215,19 +215,47 @@ export function interpretTmScore(tm: number): string {
   return "no more similar than random (~0.17)";
 }
 
-/** Cα coordinates keyed by residue number, parsed from PDB text. */
-export function caCoordinates(pdbText: string): Map<number, Vec3> {
+/**
+ * Cα coordinates keyed by residue number, parsed from PDB text.
+ *
+ * Only the FIRST chain encountered is read, and only the blank or "A" altLoc (AW-11).
+ * Keying on residue number alone meant that in a multi-chain file the last chain
+ * silently overwrote every earlier one and altLoc B overwrote altLoc A. AlphaFold and
+ * ESMFold both return single-chain models with a blank altLoc, so the shipped paths were
+ * safe — but this is the function a fetched RCSB structure would break first, and
+ * "silently returns someone else's chain" is not an acceptable way to break.
+ *
+ * @param chain read this chain instead of the first one found.
+ */
+export function caCoordinates(pdbText: string, chain?: string): Map<number, Vec3> {
   const out = new Map<number, Vec3>();
+  let want = chain;
   for (const line of pdbText.split("\n")) {
     if (!line.startsWith("ATOM")) continue;
     if (line.slice(12, 16).trim() !== "CA") continue;
+    const altLoc = line.charAt(16);
+    if (altLoc !== " " && altLoc !== "" && altLoc.toUpperCase() !== "A") continue;
+    const ch = line.charAt(21);
+    if (want === undefined) want = ch;
+    if (ch !== want) continue;
     const resi = parseInt(line.slice(22, 26).trim(), 10);
     const x = parseFloat(line.slice(30, 38));
     const y = parseFloat(line.slice(38, 46));
     const z = parseFloat(line.slice(46, 54));
-    if (Number.isFinite(resi) && Number.isFinite(x)) out.set(resi, [x, y, z]);
+    if (Number.isFinite(resi) && Number.isFinite(x) && !out.has(resi)) out.set(resi, [x, y, z]);
   }
   return out;
+}
+
+/** The chain identifiers present in a PDB file, in the order they first appear. */
+export function pdbChains(pdbText: string): string[] {
+  const seen: string[] = [];
+  for (const line of pdbText.split("\n")) {
+    if (!line.startsWith("ATOM")) continue;
+    const ch = line.charAt(21);
+    if (!seen.includes(ch)) seen.push(ch);
+  }
+  return seen;
 }
 
 /** Rewrite every ATOM/HETATM coordinate in a PDB file through a transform. */
@@ -241,7 +269,15 @@ export function transformPdb(pdbText: string, rotation: number[][], translation:
       const z = parseFloat(line.slice(46, 54));
       if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return line;
       const t = applyTransform([x, y, z], rotation, translation);
-      const f = (v: number) => v.toFixed(3).padStart(8);
+      // PDB gives each coordinate exactly 8 columns. |v| >= 10000 does not fit at 3 dp,
+      // so drop decimals rather than overflow into the neighbouring field (AW-20).
+      const f = (v: number) => {
+        for (let dp = 3; dp >= 0; dp--) {
+          const s = v.toFixed(dp);
+          if (s.length <= 8) return s.padStart(8);
+        }
+        return v.toPrecision(7).slice(0, 8).padStart(8);
+      };
       return line.slice(0, 30) + f(t[0]) + f(t[1]) + f(t[2]) + line.slice(54);
     })
     .join("\n");

@@ -19,7 +19,7 @@
  */
 
 import type { CoordMap } from "../coords/coordmap";
-import { foldSequence, requireModelOffset, type ConsentFn, type FoldResult } from "./fold";
+import { foldSequence, plddtByResidue, requireModelOffset, type ConsentFn, type FoldResult } from "./fold";
 import {
   superposePairs, applyTransform, tmScoreBothWays, interpretTmScore,
   caCoordinates, transformPdb, type Vec3,
@@ -74,18 +74,6 @@ async function load3Dmol(): Promise<any> {
 /** Credit line for the viewer, shown in the About panel and any structure export. */
 export const THREE_DMOL_CITATION =
   "3Dmol.js 2.4.2 (N. Rego & D. Koes, Bioinformatics 2015) — bundled, BSD-3-Clause";
-
-/** Per-residue pLDDT read from a PDB B-factor column, rescaled to 0–100. */
-export function plddtByResidue(pdbText: string, scale: 1 | 100): Map<number, number> {
-  const out = new Map<number, number>();
-  for (const line of pdbText.split("\n")) {
-    if (!line.startsWith("ATOM") || line.slice(12, 16).trim() !== "CA") continue;
-    const resi = parseInt(line.slice(22, 26).trim(), 10);
-    const b = parseFloat(line.slice(60, 66).trim());
-    if (Number.isFinite(resi) && Number.isFinite(b)) out.set(resi, scale === 1 ? b * 100 : b);
-  }
-  return out;
-}
 
 /**
  * The panel owns the viewer, the loaded structures and the comparison result.

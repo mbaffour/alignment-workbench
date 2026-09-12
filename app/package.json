@@ -18,6 +18,7 @@
     "biomsa": "^0.3.3"
   },
   "devDependencies": {
+    "@types/jsdom": "^30.0.0",
     "@types/node": "^22.20.2",
     "jsdom": "^30.0.1",
     "typescript": "^5.6.3",

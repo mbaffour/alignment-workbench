@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   superposePairs,
+  pdbChains,
   applyTransform,
   tmScore,
   interpretTmScore,
@@ -191,5 +192,46 @@ describe("end-to-end: superpose a PDB onto a rotated copy of itself", () => {
 
     expect(s.rmsd).toBeLessThan(1e-6);
     expect(tmScore(fitted, reference, reference.length)).toBeCloseTo(1, 5);
+  });
+});
+
+describe("caCoordinates — chains and altLocs (AW-11)", () => {
+  const atom = (serial: number, chain: string, resi: number, x: number, altLoc = " ") =>
+    "ATOM  " + String(serial).padStart(5) + "  CA " + altLoc + "ALA " + chain +
+    String(resi).padStart(4) + "    " +
+    x.toFixed(3).padStart(8) + (0).toFixed(3).padStart(8) + (0).toFixed(3).padStart(8) +
+    "  1.00 90.00";
+
+  it("reads only the first chain, so a later chain cannot overwrite it", () => {
+    const pdb = [atom(1, "A", 1, 1), atom(2, "A", 2, 2), atom(3, "B", 1, 99), atom(4, "B", 2, 99)].join("\n");
+    const ca = caCoordinates(pdb);
+    expect(ca.size).toBe(2);
+    expect(ca.get(1)![0]).toBe(1);
+    expect(ca.get(2)![0]).toBe(2);
+  });
+
+  it("can be asked for a named chain instead", () => {
+    const pdb = [atom(1, "A", 1, 1), atom(3, "B", 1, 99)].join("\n");
+    expect(caCoordinates(pdb, "B").get(1)![0]).toBe(99);
+  });
+
+  it("keeps altLoc A and ignores the rest", () => {
+    const pdb = [atom(1, "A", 1, 1, "A"), atom(2, "A", 1, 99, "B")].join("\n");
+    expect(caCoordinates(pdb).get(1)![0]).toBe(1);
+  });
+
+  it("lists the chains present", () => {
+    expect(pdbChains([atom(1, "A", 1, 1), atom(2, "B", 1, 2), atom(3, "A", 2, 3)].join("\n"))).toEqual(["A", "B"]);
+  });
+});
+
+describe("transformPdb — fixed-width coordinate columns (AW-20)", () => {
+  it("never overflows the 8-column coordinate field", () => {
+    const line = "ATOM      1  CA  ALA A   1    9999.000   0.000   0.000  1.00 90.00";
+    const out = transformPdb(line, [[1, 0, 0], [0, 1, 0], [0, 0, 1]], [50000, -123456, 0]).split("\n")[0];
+    expect(out.slice(30, 38)).toHaveLength(8);
+    expect(out.slice(38, 46)).toHaveLength(8);
+    expect(out.slice(30, 38).trim()).not.toContain(" ");
+    expect(out.slice(54)).toBe("  1.00 90.00");
   });
 });
