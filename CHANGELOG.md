@@ -11,7 +11,8 @@ All notable changes to alignment-workbench are documented here.
   bases that share a letter with one. Example: `ATGCAGTTACGA`, `TTGCGGTTACGA`, `ATGCAGTTACGA` had `:***.*******`, which called A
   and T "strongly similar"; it is now ` *** *******`. Clustal 2.1's own output for DNA does the same (Biopython's example
   file `opuntia.aln`, whose first block, with an A/T and an A/G column, is now reproduced). The legend key and the
-  README follow. Proteins are unchanged. (ALI-V2-02)
+  README follow. Sequences read as protein are unchanged; a short peptide taken for DNA (next item) gets only `*` until its type is
+  corrected. (ALI-V2-02)
 - Numbers change: **short peptides taken for DNA, both versions.** E, F, I, L, P, Q, Z, J and O mean nothing in the
   nucleotide code, so 2 % of them now settles the type as protein, as SOUL.md §7.2 (rule A) says. Example: histone H3
   residues 1 to 13, `ARTKQTARKSTGG` beside `ARTKQTARMSTGG`, was DNA and is protein; in `msa-lite.html` the conservation of
@@ -24,7 +25,8 @@ All notable changes to alignment-workbench are documented here.
 - Text copied from a large alignment in `/app` could have its rows out of order if the figure was scrolled before it was fully drawn,
   since 0.2.1. Rows now go into the page in reading order. (ALI-V2-03)
 - A Phylip file that adds up both ways and has lines of uneven length is refused. One in 600 000 random files, with
-  each record wrapped at its own width, was read as wrong sequences, with a warning. (ALI-V2-01)
+  each record wrapped at its own width, was read as wrong sequences, with a warning. The cost: 101 of those files, interleaved and
+  cut at random places, were read correctly with a warning and are now refused. Evenly wrapped files are unaffected. (ALI-V2-01)
 - For sequences that are not aligned, the legend key no longer gives a colour range for the conservation and identity
   schemes, which colour nothing there; it says the residues are not coloured. Both versions. (ALI-V1-05)
 
