@@ -621,13 +621,14 @@ function toClustal(rows){
   }
   return s;
 }
+/** Clustal's * : . row (SOUL.md §9.7): any gap in the column leaves it blank. */
 function conservationSymbols(rows,from,to){
   let s="";
   for(let c=from;c<to;c++){
     const col=rows.map(r=>r.seq[c]).filter(x=>x&&!isGap(x)).map(x=>x.toUpperCase());
-    if(!col.length){s+=" ";continue;}
+    if(col.length<rows.length){s+=" ";continue;}
     const uniq=[...new Set(col)];
-    if(uniq.length===1&&col.length===rows.length){s+="*";continue;}
+    if(uniq.length===1){s+="*";continue;}
     const inAll=g=>uniq.every(u=>g.includes(u));
     if(STRONG.some(inAll)) s+=":"; else if(WEAK.some(inAll)) s+="."; else s+=" ";
   }
@@ -1370,7 +1371,7 @@ function figureKey(){
   else if(v.scheme!=="none")
     out.push({title:SCHEME_LABEL[v.scheme]+(v.threshold>0&&S.aligned?`, only in columns with at least ${Math.round(v.threshold*100)}% consensus`:""),...residues(v.scheme)});
   if(S.aligned){
-    if(v.showSymbols) out.push({title:"Symbols: * the same residue in every sequence; : a strongly similar group; . a weakly similar group",entries:[]});
+    if(v.showSymbols) out.push({title:"Symbols: * the same residue in every sequence; : a strongly similar group; . a weakly similar group; blank: neither, or a gap in the column",entries:[]});
     if(v.showConsensus) out.push({title:"Consensus row: share of all sequences with the consensus residue",
       entries:[grad(0,1,consensusColor,[[0,"0%"],[1,"100%"]])],
       note:`Letter shown where at least half the residues agree (otherwise ${prot?"x":"n"}); - where fewer than half the sequences have a residue`});

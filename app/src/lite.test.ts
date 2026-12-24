@@ -99,6 +99,21 @@ describe("numbers", () => {
     expect(Array.from(ev("S.ana.consShare"))).toEqual(Array.from(c.support));
   });
 
+  it("mark similarity only in columns without gaps, as Clustal does (ALI-V1-02)", async () => {
+    // by hand: K all; S,T,A strong; C,S,A weak; W,G none; then K with a gap, and S,T with a gap
+    load(">a\nKSCWKS\n>b\nKTSG-T\n>c\nKAAWK-");
+    expect(ev("S.ana.symbols")).toBe("*:.   ");
+    expect($("#legendText").value).toMatch(/blank: neither, or a gap in the column/);
+    expect(ev("toClustal(S.rows)").split("\n")[5]).toBe(" ".repeat(16) + "*:.   ");
+
+    $("#bExample").click();
+    $("#bAlign").click();
+    await settle(200);
+    expect(ev("S.rows.length")).toBe(5);
+    const gapped = ev("[...S.ana.symbols].map((s,c)=>S.rows.some(r=>r.seq[c]==='-')?s:null).filter(s=>s!==null).join('')");
+    expect(gapped).toBe(" ".repeat(17));
+  });
+
   it("score columns in the aligner as the pair-by-pair definition does (ALI-R1-21)", () => {
     ev(`globalThis.__cmp=()=>{const pa=profileOf(["MK-W","MKAX","M--W"]),pb=profileOf(["MRA","LK-"]);
       const {table,mix,K}=columnScores(pa,pb,true);let worst=0;
