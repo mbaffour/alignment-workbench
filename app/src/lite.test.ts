@@ -51,6 +51,18 @@ describe("reading files (ALI-R1-06, ALI-R1-19)", () => {
     expect(ev("S.rows.length")).toBe(2);
   });
 
+  it("treats Phylip files that add up two ways as the full app does (ALI-V1-01)", () => {
+    const a = "MKTAYIAKQR".repeat(15), b = "GSHWLENDCV".repeat(15);
+    const file = (L: number) => `2 ${L}\n` + [["Arabidopsi", a], ["Zeamaysxyz", b]].map(([id, s]) =>
+      [id + s.slice(0, 50), s.slice(50, 110), s.slice(110, L)].filter(Boolean).join("\n")).join("\n") + "\n";
+    load(">a\nMK-A\n>b\nMKTA");
+    expect(load(file(110))).toMatch(/more than one way.*Nothing was loaded/);
+    expect(ev("S.rows.map(r=>r.id).join()")).toBe("a,b");
+    expect(JSON.parse(read(file(150)))).toEqual([{ id: "Arabidopsi", desc: "", seq: a }, { id: "Zeamaysxyz", desc: "", seq: b }]);
+    win.__t = file(150);
+    expect(ev("parseAny(__t).warnings.join()")).toBe(parseAnyChecked(file(150)).warnings.map((w) => w.message).join());
+  });
+
   it("gives lowercase input the values of uppercase", () => {
     const charges = (seq: string) => { load(`>a\n${seq}\n>b\n${seq}`); change("#cOverlay", "charge"); return Array.from(ev("S.overlayVals[0]")); };
     const upper = charges("MKDEKRHL");

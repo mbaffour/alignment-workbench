@@ -560,29 +560,54 @@ function parseClustal(t){
   }
   return {rows:order.map(id=>({id,desc:"",seq:map.get(id)})), warnings:skipped?[`${skipped} line(s) not in Clustal format were left out.`]:[]};
 }
-/** Sequential or interleaved, strict or relaxed names; accepted only if every row fits the header. */
+/** Sequential or interleaved, strict or relaxed names; accepted only if every row fits the header. If two
+    readings fit and differ, the file's layout decides, with a warning, or the file is refused.
+    The same rules as the full app (app/src/io/fasta.ts). */
 function parsePhylip(t){
-  const all=t.split("\n"), [n,L]=all[0].trim().split(/\s+/).map(Number), body=all.slice(1).filter(l=>l.trim());
+  const all=t.split("\n"), [n,L]=all[0].trim().split(/\s+/).map(Number), body=[], blankBefore=[];
+  let blank=false;
+  for(const l of all.slice(1)){
+    if(!l.trim()){ blank=true; continue; }
+    if(blank&&body.length) blankBefore.push(body.length);
+    body.push(l); blank=false;
+  }
+  const indented=body.map(l=>/^\s/.test(l));
   const strip=s=>s.replace(/\s/g,"");
   const strict=l=>[l.slice(0,10).trim(),strip(l.slice(10))];
   const relaxed=l=>{ const m=l.trim().match(/^(\S+)\s*(.*)$/); return [m[1],strip(m[2])]; };
+  // each layout says which body lines make up each row, the name line first
   const sequential=split=>{
-    const rows=[]; let i=0;
-    while(rows.length<n&&i<body.length){ let [id,seq]=split(body[i++]); while(seq.length<L&&i<body.length) seq+=strip(body[i++]); rows.push({id,desc:"",seq}); }
-    return i===body.length?rows:null;
+    const rows=[];
+    for(let i=0;i<body.length;){
+      const row=[i]; let have=split(body[i++])[1].length;
+      while(have<L&&i<body.length){ have+=strip(body[i]).length; row.push(i++); }
+      rows.push(row);
+    }
+    return rows;
   };
-  const interleaved=split=>{
-    if(body.length%n) return null;
-    const rows=body.slice(0,n).map(l=>{const [id,seq]=split(l);return {id,desc:"",seq};});
-    body.slice(n).forEach((l,i)=>rows[i%n].seq+=strip(l)); return rows;
-  };
-  for(const read of [interleaved,sequential]) for(const split of [strict,relaxed]){
-    const rows=n>0?read(split):null;
-    if(!rows||rows.length!==n||rows.some(r=>!r.id||r.seq.length!==L||!SEQ_TOKEN.test(r.seq))) continue;
-    return {rows,warnings:rows.slice(1).some(r=>r.seq.includes("."))
-      ?['This Phylip file contains ".", read here as a gap. Some programs use it for "same as the first sequence".']:[]};
+  const interleaved=()=>body.length%n?[]:Array.from({length:n},(_,r)=>Array.from({length:body.length/n},(_,b)=>b*n+r));
+  const fits=new Map();
+  for(const layout of ["interleaved","sequential"]) for(const split of [strict,relaxed]){
+    const rowLines=!(n>0)||n>body.length?[]:layout==="interleaved"?interleaved():sequential(split);
+    if(rowLines.length!==n) continue;
+    const pieces=rowLines.map(([first,...rest])=>[split(body[first])[1],...rest.map(i=>strip(body[i]))]);
+    const rows=rowLines.map(([first],r)=>({id:split(body[first])[0],desc:"",seq:pieces[r].join("")}));
+    if(rows.some(r=>!r.id||r.seq.length!==L||!SEQ_TOKEN.test(r.seq))) continue;
+    const nameLines=new Set(rowLines.map(r=>r[0])), widths=pieces.map(p=>p.map(x=>x.length).join());
+    const tidy=widths.every(w=>w===widths[0])   // every row is cut at the same columns
+      && blankBefore.every(i=>layout==="interleaved"?i%n===0:nameLines.has(i))
+      && (!indented.includes(true)||indented.every((x,i)=>x!==nameLines.has(i)));   // only continuations are indented
+    const same=JSON.stringify(rows);
+    fits.set(same,{rows,layout,tidy:tidy||!!fits.get(same)?.tidy});
   }
-  throw new Error(`This looks like a Phylip file for ${n} sequences of ${L} columns, but its rows do not add up to that. Nothing was loaded.`);
+  const readings=[...fits.values()];
+  if(!readings.length) throw new Error(`This looks like a Phylip file for ${n} sequences of ${L} columns, but its rows do not add up to that. Nothing was loaded.`);
+  const clear=readings.length>1?readings.filter(r=>r.tidy):readings;
+  if(clear.length!==1) throw new Error("This Phylip file can be read in more than one way (sequential or interleaved), giving different sequences, because its names cannot be told from residues. Nothing was loaded. Save it as FASTA, or put each sequence on one line.");
+  const {rows,layout}=clear[0], warnings=[];
+  if(readings.length>1) warnings.push(`This Phylip file adds up both as sequential and as interleaved. Its line breaks are those of ${layout==="sequential"?"a sequential":"an interleaved"} file, so it was read that way: check the names and the first residues.`);
+  if(rows.slice(1).some(r=>r.seq.includes("."))) warnings.push('This Phylip file contains ".", read here as a gap. Some programs use it for "same as the first sequence".');
+  return {rows,warnings};
 }
 const wrap=(s,w=60)=>s.match(new RegExp(".{1,"+w+"}","g"))||[""];
 function toFasta(rows){ return rows.map(r=>">"+r.id+(r.desc?" "+r.desc:"")+"\n"+wrap(r.seq).join("\n")).join("\n")+"\n"; }

@@ -21,7 +21,7 @@ export interface Row {
 const SEQ_CHARS = /[^A-Za-z.\-~*]/g;
 
 export interface ParseWarning {
-  kind: "duplicate-id" | "stripped-characters" | "ragged" | "skipped-lines" | "phylip-dot";
+  kind: "duplicate-id" | "stripped-characters" | "ragged" | "skipped-lines" | "phylip-dot" | "phylip-layout";
   message: string;
 }
 
@@ -103,11 +103,24 @@ export function parseClustalChecked(text: string): ParseResult {
  * Phylip, sequential or interleaved, with strict (first 10 characters) or relaxed
  * (up to the first space) names. The header gives the number of rows and columns, so a
  * reading is accepted only if every row comes out at exactly that length.
+ *
+ * That is not always enough. When names fill all ten columns with letters, a sequential
+ * file can add up as an interleaved one and the reverse, with names read as residues. If
+ * two readings fit and differ, the one the file is laid out for is used, with a warning;
+ * if the layout fits both, the file is refused (ALI-V1-01).
  */
 export function parsePhylip(text: string): ParseResult {
   const all = lines(text);
   const [n, L] = all[0].trim().split(/\s+/).map(Number);
-  const body = all.slice(1).filter((l) => l.trim());
+  const body: string[] = [], blankBefore: number[] = [];
+  let blank = false;
+  for (const l of all.slice(1)) {
+    if (!l.trim()) { blank = true; continue; }
+    if (blank && body.length) blankBefore.push(body.length);
+    body.push(l);
+    blank = false;
+  }
+  const indented = body.map((l) => /^\s/.test(l));
   const strip = (s: string) => s.replace(/\s/g, "");
   const strict = (l: string): [string, string] => [l.slice(0, 10).trim(), strip(l.slice(10))];
   const relaxed = (l: string): [string, string] => {
@@ -115,35 +128,61 @@ export function parsePhylip(text: string): ParseResult {
     return [m[1], strip(m[2])];
   };
 
-  const sequential = (split: typeof strict): Row[] | null => {
-    const rows: Row[] = [];
-    let i = 0;
-    while (rows.length < n && i < body.length) {
-      let [id, seq] = split(body[i++]);
-      while (seq.length < L && i < body.length) seq += strip(body[i++]);
-      rows.push({ id, desc: "", seq });
+  // Each layout says which body lines make up each row, the name line first.
+  const sequential = (split: typeof strict): number[][] => {
+    const rows: number[][] = [];
+    for (let i = 0; i < body.length; ) {
+      const row = [i];
+      let have = split(body[i++])[1].length;
+      while (have < L && i < body.length) { have += strip(body[i]).length; row.push(i++); }
+      rows.push(row);
     }
-    return i === body.length ? rows : null;
-  };
-  const interleaved = (split: typeof strict): Row[] | null => {
-    if (body.length % n) return null;
-    const rows = body.slice(0, n).map((l) => { const [id, seq] = split(l); return { id, desc: "", seq }; });
-    body.slice(n).forEach((l, i) => (rows[i % n].seq += strip(l)));
     return rows;
   };
+  const interleaved = (): number[][] =>
+    body.length % n ? [] : Array.from({ length: n }, (_, r) =>
+      Array.from({ length: body.length / n }, (_, block) => block * n + r));
 
-  for (const read of [interleaved, sequential])
+  const fits = new Map<string, { rows: Row[]; layout: string; tidy: boolean }>();
+  for (const layout of ["interleaved", "sequential"])
     for (const split of [strict, relaxed]) {
-      const rows = n > 0 ? read(split) : null;
-      if (!rows || rows.length !== n || rows.some((r) => !r.id || r.seq.length !== L || !SEQ_TOKEN.test(r.seq))) continue;
-      const warnings = duplicateIdWarnings(rows);
-      if (rows.slice(1).some((r) => r.seq.includes(".")))
-        warnings.push({ kind: "phylip-dot", message: 'This Phylip file contains ".", read here as a gap. Some programs use it for "same as the first sequence".' });
-      return { rows, warnings };
+      const rowLines = !(n > 0) || n > body.length ? [] : layout === "interleaved" ? interleaved() : sequential(split);
+      if (rowLines.length !== n) continue;
+      const pieces = rowLines.map(([first, ...rest]) => [split(body[first])[1], ...rest.map((i) => strip(body[i]))]);
+      const rows = rowLines.map(([first], r) => ({ id: split(body[first])[0], desc: "", seq: pieces[r].join("") }));
+      if (rows.some((r) => !r.id || r.seq.length !== L || !SEQ_TOKEN.test(r.seq))) continue;
+      const nameLines = new Set(rowLines.map((r) => r[0]));
+      const widths = pieces.map((p) => p.map((x) => x.length).join());
+      const tidy =
+        widths.every((w) => w === widths[0]) && // every row is cut at the same columns
+        blankBefore.every((i) => (layout === "interleaved" ? i % n === 0 : nameLines.has(i))) &&
+        (!indented.includes(true) || indented.every((x, i) => x !== nameLines.has(i))); // only continuations are indented
+      const same = JSON.stringify(rows), seen = fits.get(same);
+      fits.set(same, { rows, layout, tidy: tidy || !!seen?.tidy });
     }
-  throw new Error(
-    `This looks like a Phylip file for ${n} sequences of ${L} columns, but its rows do not add up to that. Nothing was loaded.`
-  );
+
+  const readings = [...fits.values()];
+  if (!readings.length)
+    throw new Error(
+      `This looks like a Phylip file for ${n} sequences of ${L} columns, but its rows do not add up to that. Nothing was loaded.`
+    );
+  const clear = readings.length > 1 ? readings.filter((r) => r.tidy) : readings;
+  if (clear.length !== 1)
+    throw new Error(
+      `This Phylip file can be read in more than one way (sequential or interleaved), giving different sequences, because ` +
+        `its names cannot be told from residues. Nothing was loaded. Save it as FASTA, or put each sequence on one line.`
+    );
+  const { rows, layout } = clear[0];
+  const warnings = duplicateIdWarnings(rows);
+  if (readings.length > 1)
+    warnings.push({
+      kind: "phylip-layout",
+      message: `This Phylip file adds up both as sequential and as interleaved. Its line breaks are those of ${layout === "sequential" ? "a sequential" : "an interleaved"} ` +
+        `file, so it was read that way: check the names and the first residues.`,
+    });
+  if (rows.slice(1).some((r) => r.seq.includes(".")))
+    warnings.push({ kind: "phylip-dot", message: 'This Phylip file contains ".", read here as a gap. Some programs use it for "same as the first sequence".' });
+  return { rows, warnings };
 }
 
 export function parseAny(text: string): Row[] {
