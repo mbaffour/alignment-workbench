@@ -55,3 +55,13 @@ describe("meanIdentity", () => {
     expect(meanIdentity([[100]])).toBe(100);
   });
 });
+
+it("the matrix is exactly pairIdentity for every pair, gaps, case and ragged ends included", () => {
+  let x = 7;
+  const rnd = () => (x = (x * 16807) % 2147483647) / 2147483647;
+  const seqs = Array.from({ length: 12 }, (_, i) =>
+    Array.from({ length: 60 - (i % 3) }, () => "ACDEacde-.~"[Math.floor(rnd() * 11)]).join(""));
+  const M = identityMatrix(seqs);
+  for (let i = 0; i < 12; i++) for (let j = 0; j < 12; j++)
+    if (i !== j) expect(M[i][j]).toBe(pairIdentity(seqs[i], seqs[j]));
+});

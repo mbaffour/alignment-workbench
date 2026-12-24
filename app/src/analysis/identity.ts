@@ -33,8 +33,20 @@ export function pairIdentity(a: string, b: string): number {
 export function identityMatrix(seqs: string[]): number[][] {
   const n = seqs.length;
   const M = Array.from({ length: n }, () => new Array(n).fill(100));
+  // Same arithmetic as pairIdentity on character codes (0 = gap): this is the slowest step
+  // of loading a large alignment, and strings made it several times slower still.
+  const coded = seqs.map((s) => Uint16Array.from(s.toUpperCase(), (c) => (isGap(c) ? 0 : c.charCodeAt(0))));
   for (let i = 0; i < n; i++)
-    for (let j = i + 1; j < n; j++) M[i][j] = M[j][i] = pairIdentity(seqs[i], seqs[j]);
+    for (let j = i + 1; j < n; j++) {
+      const a = coded[i], b = coded[j], L = Math.min(a.length, b.length);
+      let same = 0, valid = 0;
+      for (let c = 0; c < L; c++) {
+        if (a[c] === 0 || b[c] === 0) continue;
+        valid++;
+        if (a[c] === b[c]) same++;
+      }
+      M[i][j] = M[j][i] = valid ? (100 * same) / valid : 0;
+    }
   return M;
 }
 
