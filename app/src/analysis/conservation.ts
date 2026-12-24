@@ -46,6 +46,17 @@ export const BLOSUM62_BG: Record<string, number> = (() => {
   return out;
 })();
 
+/**
+ * Background for nucleotides: 0.25 for each base, with U read as T.
+ *
+ * Scoring bases against the amino-acid table reads A, C, G and T as Ala, Cys, Gly and Thr,
+ * so four equally invariant columns scored 0.798, 0.918, 0.789 and 0.844, and U, which is
+ * not in that table, scored 0. The alignment's own composition is not used either: it
+ * scores an invariant alignment of one base as 0. With the uniform background every
+ * invariant column scores the same, 0.5488.
+ */
+export const NUCLEOTIDE_BG: Record<string, number> = { A: 0.25, C: 0.25, G: 0.25, T: 0.25 };
+
 export type GapPolicy = "ignore" | "symbol";
 
 export interface ColumnComposition {
@@ -62,9 +73,9 @@ export interface ColumnComposition {
 
 export interface ConservationOptions {
   gapPolicy?: GapPolicy;
-  /** multiply scores by occupancy so gappy columns cannot look conserved. Default true. */
+  /** multiply scores by weighted occupancy so gappy columns cannot look conserved. Default true. */
   weightByOccupancy?: boolean;
-  /** columns with occupancy below this are floored to 0. Capra & Singh use 0.3. */
+  /** columns with a larger fraction of gaps than this are not scored (NaN). Capra & Singh use 0.3. */
   gapCutoff?: number;
   /** JSD mixing parameter. Capra & Singh use 0.5. */
   lambda?: number;
@@ -74,6 +85,7 @@ export interface ConservationOptions {
   windowWeight?: number;
   /** apply Henikoff sequence weighting. Default true — turning this off is usually a mistake. */
   useHenikoff?: boolean;
+  /** 20 for protein, 4 for nucleotides. Also chooses the JSD background. */
   alphabetSize?: number;
 }
 
@@ -204,12 +216,15 @@ export function jensenShannon(
 }
 
 export interface ConservationResult {
+  /** NaN where the column is not scored (too many gaps, or no scorable residue). Never a sentinel. */
   jsd: Float32Array;
   entropy: Float32Array;
   entropyConservation: Float32Array;
   occupancy: Float32Array;
   weights: Float64Array;
   composition: ColumnComposition[];
+  /** what the scores were computed from: as `composition`, but with U read as T */
+  scored: ColumnComposition[];
   /** the exact semantics used, for the UI label and every export header */
   label: string;
 }
@@ -230,48 +245,104 @@ export function computeConservation(
     alphabetSize = 20,
   } = opts;
 
+  const nucleotide = alphabetSize === 4;
+  const background = nucleotide ? NUCLEOTIDE_BG : BLOSUM62_BG;
+  const hasU = nucleotide && rows.some((r) => /u/i.test(r));
+  const forScoring = hasU ? rows.map((r) => r.toUpperCase().replace(/U/g, "T")) : rows;
+
   const n = rows.length;
   const L = n ? rows[0].length : 0;
-  const weights = useHenikoff ? henikoffWeights(rows) : new Float64Array(n).fill(1);
-  const composition = compositionMatrix(rows, weights);
+  const weights = useHenikoff ? henikoffWeights(forScoring) : new Float64Array(n).fill(1);
+  const scored = compositionMatrix(forScoring, weights);
+  const composition = hasU ? compositionMatrix(rows, weights) : scored;
+  const totalWeight = weights.reduce((s, w) => s + w, 0);
 
+  // SOUL.md §9.5, in its order: (1) raw score, (2) gaps, (3) window. Handling gaps after
+  // the window let the raw score of a gappy column raise the scores of its neighbours.
   const raw = new Float32Array(L);
   const entropy = new Float32Array(L);
   const entCons = new Float32Array(L);
   const occupancy = new Float32Array(L);
 
   for (let c = 0; c < L; c++) {
-    const col = composition[c];
+    const col = scored[c];
     occupancy[c] = col.occupancy;
     entropy[c] = shannonEntropy(col, gapPolicy, n);
     entCons[c] = entropyConservation(col, alphabetSize, gapPolicy, n);
-    raw[c] = jensenShannon(col, BLOSUM62_BG, lambda, useHenikoff);
+    const src = useHenikoff ? col.weighted : col.counts;
+    const scorable = Object.keys(src).some((s) => background[s] != null && src[s] > 0);
+    if (!scorable || col.gaps / n > gapCutoff) { raw[c] = NaN; continue; }
+    raw[c] = jensenShannon(col, background, lambda, useHenikoff);
+    if (weightByOccupancy && col.gaps) {
+      let present = 0;
+      for (const s in col.weighted) present += col.weighted[s];
+      raw[c] *= present / totalWeight;
+    }
   }
 
-  // Window term: reward conserved local blocks. S'(i) = (1−b)·S(i) + b·mean(neighbours)
+  // Window term: reward conserved local blocks. S'(i) = (1−b)·S(i) + b·mean(scored neighbours)
   const jsd = new Float32Array(L);
   for (let c = 0; c < L; c++) {
+    if (Number.isNaN(raw[c])) { jsd[c] = NaN; continue; }
     let sum = 0,
       k = 0;
     for (let j = Math.max(0, c - window); j <= Math.min(L - 1, c + window); j++) {
-      if (j === c) continue;
+      if (j === c || Number.isNaN(raw[j])) continue;
       sum += raw[j];
       k++;
     }
-    const neighbourMean = k ? sum / k : raw[c];
-    let s = (1 - windowWeight) * raw[c] + windowWeight * neighbourMean;
-    if (weightByOccupancy) s *= occupancy[c];
-    if (occupancy[c] < gapCutoff) s = 0;
-    jsd[c] = s;
+    jsd[c] = k ? (1 - windowWeight) * raw[c] + windowWeight * (sum / k) : raw[c];
   }
 
   const label =
-    `JSD (Capra & Singh 2007), λ=${lambda}, window=${window}, b=${windowWeight}` +
-    `${useHenikoff ? ", Henikoff-weighted" : ", UNWEIGHTED"}` +
+    `JSD (Capra & Singh 2007), background ${nucleotide ? "0.25 per base, U read as T" : "BLOSUM62"}` +
+    `, λ=${lambda}, window=${window}, b=${windowWeight}` +
+    `${useHenikoff ? ", Henikoff-weighted (invariant columns skipped)" : ", UNWEIGHTED"}` +
     `; gaps ${gapPolicy === "ignore" ? "ignored + renormalised" : "counted as a symbol"}` +
-    `${weightByOccupancy ? " × occupancy" : ""}, cutoff ${gapCutoff}`;
+    `${weightByOccupancy ? " × weighted occupancy" : ""}, not scored above ${Math.round(gapCutoff * 100)}% gaps`;
 
-  return { jsd, entropy, entropyConservation: entCons, occupancy, weights, composition, label };
+  return { jsd, entropy, entropyConservation: entCons, occupancy, weights, composition, scored, label };
+}
+
+/** Mean over the columns that have a score, and how many there are. */
+export function meanScored(values: ArrayLike<number>): { mean: number; n: number } {
+  let s = 0, n = 0;
+  for (let i = 0; i < values.length; i++) if (!Number.isNaN(values[i])) { s += values[i]; n++; }
+  return { mean: n ? s / n : NaN, n };
+}
+
+export interface Consensus {
+  /** residue, or "x"/"n" where none reaches half, or "-" where most sequences have a gap */
+  letters: string[];
+  /** most common residue / residues present in the column */
+  fraction: Float32Array;
+  /** most common residue / ALL sequences: what the shading shows, so an insertion is pale */
+  support: Float32Array;
+}
+
+/** Stated wherever a consensus is drawn: tools disagree on the gap convention. */
+export const CONSENSUS_RULE =
+  "letter = residue shared by at least half of those present (x or n if none is), " +
+  "- where fewer than half the sequences have a residue; shading = share of all sequences";
+
+/**
+ * Consensus per column (SOUL.md §7.1, §9.8). Below half occupancy the consensus is a gap:
+ * otherwise an insertion carried by one sequence of seven reads as a unanimous consensus.
+ * Ties go to the lowest letter, so the row does not change when sequences are reordered.
+ */
+export function consensusOf(composition: readonly ColumnComposition[], isProtein: boolean): Consensus {
+  const letters: string[] = [];
+  const fraction = new Float32Array(composition.length);
+  const support = new Float32Array(composition.length);
+  composition.forEach((col, i) => {
+    let best = "-", bestN = 0;
+    for (const s in col.counts)
+      if (col.counts[s] > bestN || (col.counts[s] === bestN && s < best)) { bestN = col.counts[s]; best = s; }
+    fraction[i] = col.depth ? bestN / col.depth : 0;
+    support[i] = fraction[i] * col.occupancy;
+    letters.push(col.occupancy < 0.5 ? "-" : fraction[i] >= 0.5 ? best : isProtein ? "x" : "n");
+  });
+  return { letters, fraction, support };
 }
 
 /**

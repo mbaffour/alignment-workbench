@@ -9,6 +9,8 @@ import {
   informationContent,
   logoStack,
   BLOSUM62_BG,
+  consensusOf,
+  meanScored,
 } from "./conservation";
 
 describe("Shannon entropy", () => {
@@ -155,12 +157,12 @@ describe("Jensen-Shannon divergence", () => {
 });
 
 describe("occupancy weighting and gap cutoff", () => {
-  it("zeroes a column that is mostly gaps", () => {
-    // 1 residue out of 10 rows → occupancy 0.1, below the 0.3 cutoff
+  it("does not score a column that is mostly gaps, and never reports it as zero", () => {
+    // 1 residue out of 10 rows → 90% gaps, above the 30% cutoff
     const rows = ["W", ...Array(9).fill("-")];
     const r = computeConservation(rows, { gapCutoff: 0.3 });
     expect(r.occupancy[0]).toBeCloseTo(0.1);
-    expect(r.jsd[0]).toBe(0);
+    expect(r.jsd[0]).toBeNaN();
   });
 
   it("keeps a well-occupied conserved column", () => {
@@ -209,5 +211,85 @@ describe("composition matrix", () => {
     expect(comp[2].counts).toEqual({ G: 2 });
     expect(comp[2].depth).toBe(2);
     expect(comp[2].occupancy).toBeCloseTo(2 / 3);
+  });
+});
+
+describe("nucleotide conservation (ALI-R1-01)", () => {
+  // 0.5·log2(1/0.625) + 0.5·(0.25·log2(0.25/0.625) + 0.75·log2(0.25/0.125))
+  const INVARIANT = 0.5 * Math.log2(1 / 0.625) + 0.5 * (0.25 * Math.log2(0.25 / 0.625) + 0.75);
+
+  it("scores an invariant column the same whichever base it is", () => {
+    expect(INVARIANT).toBeCloseTo(0.5488, 4);
+    for (const b of "ACGTU") {
+      const r = computeConservation(Array(3).fill(b.repeat(20)), { alphabetSize: 4 });
+      for (const v of r.jsd) expect(v).toBeCloseTo(INVARIANT, 6);
+    }
+  });
+
+  it("gives an alignment and its U-for-T copy identical scores", () => {
+    const dna = ["ACGTTGCATT", "ACGATGCTTT", "TCGTTGC-TA"];
+    const rna = dna.map((s) => s.replace(/T/g, "U"));
+    const a = computeConservation(dna, { alphabetSize: 4 }), b = computeConservation(rna, { alphabetSize: 4 });
+    expect(Array.from(b.jsd)).toEqual(Array.from(a.jsd));
+    expect(b.composition[3].counts).toEqual({ U: 2, A: 1 }); // display keeps the U
+  });
+
+  it("names the background it used", () => {
+    expect(computeConservation(["ACGT", "ACGT"], { alphabetSize: 4 }).label).toMatch(/background 0\.25 per base/);
+    expect(computeConservation(["MKTA", "MKTA"]).label).toMatch(/background BLOSUM62/);
+  });
+
+  it("leaves a gap-free protein alignment exactly where it was", () => {
+    // Snapshot of 0.1.0's output, taken before the pipeline was reordered.
+    const was = [0.841434, 0.795696, 0.777103, 0.788826, 0.821657, 0.742815, 0.742533, 0.81621,
+      0.777539, 0.815992, 0.823207, 0.753147, 0.808532, 0.802196, 0.744567, 0.773849];
+    const r = computeConservation(["MKTAYIAKQRQISFVK", "MKTAYLAKQRQLSFVR", "MRTAYIAKERQISWVK", "MKSAYIGKQRHISFIK"]);
+    r.jsd.forEach((v, i) => expect(v).toBeCloseTo(was[i], 5));
+  });
+});
+
+describe("gaps follow SOUL.md §9.5 (ALI-R1-09)", () => {
+  const W = 0.946808, C = 0.918041; // pure-column scores, published background (see above)
+
+  it("applies occupancy before the window, and leaves unscored neighbours out of it", () => {
+    // columns: no gaps, 1 gap in 4, 2 gaps in 4. Fully invariant, so the weights are all 1.
+    const r = computeConservation(["WWW", "WWW", "WW-", "W--"]);
+    const expected = 0.5 * W + 0.5 * (0.75 * W);
+    expect(r.jsd[0]).toBeCloseTo(expected, 5);
+    expect(r.jsd[1]).toBeCloseTo(expected, 5);
+    expect(r.jsd[2]).toBeNaN();
+  });
+
+  it("weights the occupancy", () => {
+    // Henikoff weights from column 1: A A A 1/6 each, C 1/2. Column 2 keeps half the weight
+    // though it keeps three rows of four.
+    const r = computeConservation(["AC", "AC", "AC", "C-"], { window: 0 });
+    expect(r.jsd[1]).toBeCloseTo(0.5 * C, 5);
+  });
+
+  it("scores exactly 30% gaps and not more", () => {
+    const col = (gaps: number) => computeConservation([...Array(10 - gaps).fill("W"), ...Array(gaps).fill("-")]).jsd[0];
+    expect(col(3)).toBeCloseTo(0.7 * W, 5);
+    expect(col(4)).toBeNaN();
+    expect(col(5)).toBeNaN();
+  });
+
+  it("averages only the scored columns", () => {
+    expect(meanScored([0.5, NaN, 0.7])).toEqual({ mean: 0.6, n: 2 });
+    expect(meanScored([NaN]).mean).toBeNaN();
+  });
+});
+
+describe("consensus (ALI-R1-23)", () => {
+  it("shows a gap where most sequences have one, and shades by share of all sequences", () => {
+    const c = consensusOf(compositionMatrix(["VM", "-M", "-M", "-K"]), true);
+    expect(c.letters).toEqual(["-", "M"]);
+    expect(c.support[0]).toBeCloseTo(0.25);
+    expect(c.support[1]).toBeCloseTo(0.75);
+  });
+
+  it("does not depend on row order when two residues tie", () => {
+    expect(consensusOf(compositionMatrix(["C", "A"]), true).letters).toEqual(["A"]);
+    expect(consensusOf(compositionMatrix(["A", "C"]), true).letters).toEqual(["A"]);
   });
 });

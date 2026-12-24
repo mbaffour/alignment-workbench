@@ -1491,7 +1491,7 @@ and background distribution q, with mixing parameter λ = 0.5:
 
 These sum to **1.002 as published — renormalize to exactly 1.0 at load** or the divergence is subtly biased.
 
-**Background for nucleotides:** default to the alignment's own global composition (empirical), which correctly handles AT-rich or GC-rich datasets; fall back to uniform `0.25` each if the alignment is degenerate. Always name the active background in the UI (`background: BLOSUM62` / `background: empirical (GC 61%)`).
+**Background for nucleotides:** uniform `0.25` for each of A, C, G, T, with U read as T. (Amended December 2026: this said "the alignment's own composition". An empirical background scores an invariant alignment of one base as 0, and makes the same column score differently in two alignments.) Every invariant column scores `0.5488`. Always name the active background in the UI (`background BLOSUM62` / `background 0.25 per base, U read as T`).
 
 **Pipeline, in this exact order** (order matters and must be documented, because reimplementations are never bit-identical to the reference script):
 
