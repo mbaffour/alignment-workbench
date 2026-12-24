@@ -31,9 +31,9 @@ All notable changes to alignment-workbench are documented here.
 
 - Text copied from a large alignment in `/app` could have its rows out of order if the figure was scrolled before it was fully drawn,
   since 0.2.1. Rows now go into the page in reading order. (ALI-V2-03)
-- A Phylip file that adds up both ways is now also refused when, in the reading its layout points to, the lines of a
-  sequence after the first differ in length (a shorter last one aside), or the first is longer than the second. One in
-  600 000 random files, with each record wrapped at its own width, had been read as wrong sequences, with a warning. The cost:
+- A Phylip file that adds up both ways is now also refused when, in the reading its layout points to, a sequence cut
+  into three or more lines has lines of differing length after the first (a shorter last one aside), or a first line
+  longer than the second. One in 600 000 random files, with each record wrapped at its own width, had been read as wrong sequences, with a warning. The cost:
   101 of those files, interleaved and cut at random places, were read correctly with a warning and are now refused. Evenly
   wrapped files are unaffected. (ALI-V2-01)
   Not every uneven file is caught: a first line may be shorter than the second by any amount, so a sequential file of
