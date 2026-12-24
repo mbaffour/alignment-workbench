@@ -45,6 +45,19 @@ describe("legend key (ALI-R1-07)", () => {
     expect(figureKey(ROWS, base)).toHaveLength(1);
   });
 
+  it("gives no colours when the figure has none to explain (ALI-V1-05)", () => {
+    const blank = { ...base, conservation: new Float32Array(8).fill(NaN) }; // as for unaligned sequences
+    for (const scheme of ["conservation", "identity"]) {
+      const o = { ...blank, scheme }, paper = fills(alignmentToSVG([{ id: "", seq: "--" }], { ...o, scheme: "none" }).svg);
+      expect([...fills(alignmentToSVG(ROWS, o).svg)].filter((c) => !paper.has(c))).toEqual([]); // no cell is painted
+      expect(figureKey(ROWS, o)[0].entries).toEqual([]);
+      expect(legendText(figureKey(ROWS, o))).toMatch(/^Residues not coloured: (no column has a conservation score|there is no consensus to compare them with)\.$/);
+    }
+    // One scored column is enough for the gradient.
+    expect(figureKey(ROWS, { ...base, scheme: "conservation" })[0].entries).toHaveLength(1);
+    expect(figureKey(ROWS, { ...base, scheme: "identity", consensus: "MKDEHXAW".split("") })[0].entries).toHaveLength(1);
+  });
+
   it("is the same drawing alone and on the figure, and moves no column", () => {
     const { markup } = keyMarkup(figureKey(ROWS, base));
     const plain = alignmentToSVG(ROWS, base), keyed = alignmentToSVG(ROWS, { ...base, showKey: true, caption: "c" });

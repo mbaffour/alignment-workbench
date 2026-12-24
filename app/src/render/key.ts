@@ -67,6 +67,10 @@ export function figureKey(rows: readonly Row[], o: SvgOptions): KeySection[] {
       entries: [gradient(ov.min, ov.max, (v) => overlayColor(v, ov), ticks)],
       note: blank.size ? `Not coloured, no value: ${[...blank].sort().join(", ")}` : undefined,
     });
+  } else if (scheme === "conservation" && !o.conservation.some((v) => !Number.isNaN(v))) {
+    out.push({ title: "Residues not coloured: no column has a conservation score", entries: [] });
+  } else if (scheme === "identity" && !o.consensus) {
+    out.push({ title: "Residues not coloured: there is no consensus to compare them with", entries: [] });
   } else if (scheme === "conservation") {
     out.push({
       title: "Residues coloured by column conservation", entries: [unit(viridis)],
@@ -175,6 +179,6 @@ export function legendText(key: readonly KeySection[]): string {
       const at = (t: { at: number }) => colorName(e.stops[Math.round(t.at * (e.stops.length - 1))]);
       return e.ticks.map((t) => `${t.label} (${at(t)})`).join(" to ");
     });
-    return `${s.title}: ${body.join("; ")}.${s.note ? ` ${s.note}.` : ""}`;
+    return `${s.title}${body.length ? ": " + body.join("; ") : ""}.${s.note ? ` ${s.note}.` : ""}`;
   }).join(" ");
 }

@@ -262,6 +262,20 @@ describe("legend key and figures (ALI-R1-07, ALI-R1-25)", () => {
     expect(ev("exportFigure().svg")).toContain(key);
   });
 
+  it("gives no colours for unaligned sequences, which have none (ALI-V1-05)", () => {
+    for (const scheme of ["conservation", "identity"]) {
+      load(">a\nMKTAYIAKQR\n>b\nMKTAYL");
+      expect(ev("S.aligned")).toBe(false);
+      change("#cScheme", scheme);
+      expect($("#legendText").value).toMatch(/^Residues not coloured: (no column has a conservation score|there is no consensus to compare them with)\.$/);
+      expect(ev("exportFigure().svg")).not.toMatch(/rgb\(/);
+      load(">a\nMKTAYIAKQR\n>b\nMKTAYLAKQR");
+      change("#cScheme", scheme);
+      expect($("#legendText").value).toMatch(/^Residues (coloured by column conservation|identical to the consensus)/);
+      expect(ev("exportFigure().svg")).toMatch(/rgb\(/);
+    }
+  });
+
   it("exports on white, without the selection box, whatever the screen shows", () => {
     ev('document.documentElement.setAttribute("data-theme","dark");S.sel={row:-1,from:0,to:1};render()');
     expect($("#msa").innerHTML).toContain("#0f1319");

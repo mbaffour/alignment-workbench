@@ -1369,7 +1369,11 @@ function figureKey(){
     const blank=new Set(); S.overlayVals.forEach((a,r)=>a.forEach((x,p)=>{ if(Number.isNaN(x)) blank.add(S.map.ungapped[r][p]); }));
     out.push({title:overlayLabel(),entries:[grad(sc.min,sc.max,overlayColor,ticks)],
       note:blank.size?"Not coloured, no value: "+[...blank].sort().join(", "):""});
-  } else if(v.scheme==="conservation")
+  } else if(!S.aligned&&v.scheme==="conservation")   // as cellColor: columns that do not correspond have no colour
+    out.push({title:"Residues not coloured: no column has a conservation score",entries:[]});
+  else if(!S.aligned&&v.scheme==="identity")
+    out.push({title:"Residues not coloured: there is no consensus to compare them with",entries:[]});
+  else if(v.scheme==="conservation")
     out.push({title:"Residues coloured by column conservation",entries:[grad(0,1,viridis,[[0,"0"],[1,"1"]])],note:CONSERVATION_DEFINITION()});
   else if(v.scheme==="identity")
     out.push({title:"Residues identical to the consensus, by share of residues that agree",
