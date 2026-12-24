@@ -213,6 +213,13 @@ describe("Phylip files that add up as both sequential and interleaved (ALI-V1-01
     expect(parseAny(indented)).toEqual(pair);
   });
 
+  it("refuses a file whose only fitting layout has uneven lines (ALI-V2-01)", () => {
+    // Two sequential records, one cut at 40 and one at 60: read as interleaved, both rows get lines of 30, 40, 40, 60, 60.
+    const [a, b] = make(2, 230, full);
+    const wrap = (r: Row, w: number) => (r.id + r.seq).match(new RegExp(`.{1,${w}}`, "g"))!.join("\n");
+    expect(() => parseAny(`2 230\n${wrap(a, 40)}\n${wrap(b, 60)}\n`)).toThrow(/more than one way.*Nothing was loaded/);
+  });
+
   it("never returns wrong rows, and reads every file with shorter names", () => {
     for (const layout of ["sequential", "interleaved"] as const)
       for (const n of [2, 3, 4, 6])

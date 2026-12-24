@@ -599,13 +599,15 @@ function parsePhylip(t){
     const tidy=widths.every(w=>w===widths[0])   // every row is cut at the same columns
       && blankBefore.every(i=>layout==="interleaved"?i%n===0:nameLines.has(i))
       && (!indented.includes(true)||indented.every((x,i)=>x!==nameLines.has(i)));   // only continuations are indented
-    const same=JSON.stringify(rows);
-    fits.set(same,{rows,layout,tidy:tidy||!!fits.get(same)?.tidy});
+    // within a row the lines are equally long, but for a shorter last one and the first, which holds the name
+    const even=pieces.every(p=>p.length<3||p.every((x,i)=>i===0||i===p.length-1?x.length<=p[1].length:x.length===p[1].length));
+    const same=JSON.stringify(rows), seen=fits.get(same);
+    fits.set(same,{rows,layout,tidy:tidy||!!seen?.tidy,even:even||!!seen?.even});
   }
   const readings=[...fits.values()];
   if(!readings.length) throw new Error(`This looks like a Phylip file for ${n} sequences of ${L} columns, but its rows do not add up to that. Nothing was loaded.`);
   const clear=readings.length>1?readings.filter(r=>r.tidy):readings;
-  if(clear.length!==1) throw new Error("This Phylip file can be read in more than one way (sequential or interleaved), giving different sequences, because its names cannot be told from residues. Nothing was loaded. Save it as FASTA, or put each sequence on one line.");
+  if(clear.length!==1||(readings.length>1&&!clear[0].even)) throw new Error("This Phylip file can be read in more than one way (sequential or interleaved), giving different sequences, because its names cannot be told from residues. Nothing was loaded. Save it as FASTA, or put each sequence on one line.");
   const {rows,layout}=clear[0], warnings=[];
   if(readings.length>1) warnings.push(`This Phylip file adds up both as sequential and as interleaved. Its line breaks are those of ${layout==="sequential"?"a sequential":"an interleaved"} file, so it was read that way: check the names and the first residues.`);
   if(rows.slice(1).some(r=>r.seq.includes("."))) warnings.push('This Phylip file contains ".", read here as a gap. Some programs use it for "same as the first sequence".');

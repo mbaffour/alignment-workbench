@@ -57,6 +57,8 @@ describe("reading files (ALI-R1-06, ALI-R1-19)", () => {
       [id + s.slice(0, 50), s.slice(50, 110), s.slice(110, L)].filter(Boolean).join("\n")).join("\n") + "\n";
     load(">a\nMK-A\n>b\nMKTA");
     expect(load(file(110))).toMatch(/more than one way.*Nothing was loaded/);
+    const wrap = (s: string, w: number) => s.match(new RegExp(`.{1,${w}}`, "g"))!.join("\n"); // cut unevenly (ALI-V2-01)
+    expect(load(`2 230\n${wrap("Arabidopsi" + a + a.slice(0, 80), 40)}\n${wrap("Zeamaysxyz" + b + b.slice(0, 80), 60)}\n`)).toMatch(/more than one way/);
     expect(ev("S.rows.map(r=>r.id).join()")).toBe("a,b");
     expect(JSON.parse(read(file(150)))).toEqual([{ id: "Arabidopsi", desc: "", seq: a }, { id: "Zeamaysxyz", desc: "", seq: b }]);
     win.__t = file(150);

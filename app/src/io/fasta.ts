@@ -143,7 +143,7 @@ export function parsePhylip(text: string): ParseResult {
     body.length % n ? [] : Array.from({ length: n }, (_, r) =>
       Array.from({ length: body.length / n }, (_, block) => block * n + r));
 
-  const fits = new Map<string, { rows: Row[]; layout: string; tidy: boolean }>();
+  const fits = new Map<string, { rows: Row[]; layout: string; tidy: boolean; even: boolean }>();
   for (const layout of ["interleaved", "sequential"])
     for (const split of [strict, relaxed]) {
       const rowLines = !(n > 0) || n > body.length ? [] : layout === "interleaved" ? interleaved() : sequential(split);
@@ -157,8 +157,12 @@ export function parsePhylip(text: string): ParseResult {
         widths.every((w) => w === widths[0]) && // every row is cut at the same columns
         blankBefore.every((i) => (layout === "interleaved" ? i % n === 0 : nameLines.has(i))) &&
         (!indented.includes(true) || indented.every((x, i) => x !== nameLines.has(i))); // only continuations are indented
+      // Within a row, every line after the first is as long as the next, except a shorter last one,
+      // and the first, which shares its line with the name, is no longer (ALI-V2-01).
+      const even = pieces.every((p) => p.length < 3 ||
+        p.every((x, i) => (i === 0 || i === p.length - 1 ? x.length <= p[1].length : x.length === p[1].length)));
       const same = JSON.stringify(rows), seen = fits.get(same);
-      fits.set(same, { rows, layout, tidy: tidy || !!seen?.tidy });
+      fits.set(same, { rows, layout, tidy: tidy || !!seen?.tidy, even: even || !!seen?.even });
     }
 
   const readings = [...fits.values()];
@@ -167,7 +171,7 @@ export function parsePhylip(text: string): ParseResult {
       `This looks like a Phylip file for ${n} sequences of ${L} columns, but its rows do not add up to that. Nothing was loaded.`
     );
   const clear = readings.length > 1 ? readings.filter((r) => r.tidy) : readings;
-  if (clear.length !== 1)
+  if (clear.length !== 1 || (readings.length > 1 && !clear[0].even))
     throw new Error(
       `This Phylip file can be read in more than one way (sequential or interleaved), giving different sequences, because ` +
         `its names cannot be told from residues. Nothing was loaded. Save it as FASTA, or put each sequence on one line.`
