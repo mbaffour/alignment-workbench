@@ -43,6 +43,23 @@ describe("large figures on screen (ALI-R1-22)", () => {
     expect(elements(view)).toEqual(elements(whole));
   });
 
+  it("keep the rows in reading order in the page, so that copied text is in order (ALI-V2-03)", () => {
+    vi.useFakeTimers();
+    const { view, place, names } = mount();
+    for (const at of [2400, 1100, 2600, 1300]) {
+      place.scrolled = at;
+      view.dispatchEvent(new Event("scroll"));
+    }
+    const numbers = () => names().map((n) => +n.slice(1));
+    expect(numbers().length).toBeLessThan(200); // all in the first block, with rows still missing between them
+    expect(numbers()).toEqual([...numbers()].sort((a, b) => a - b));
+    vi.runAllTimers();
+    const whole = document.createElement("div");
+    whole.innerHTML = alignmentToSVG(rows, options).svg;
+    const inOrder = (root: ParentNode) => [...root.querySelectorAll("text[text-anchor=end]")].map((t) => t.textContent);
+    expect(inOrder(view)).toEqual(inOrder(whole));
+  });
+
   it("stop when the figure is replaced", () => {
     vi.useFakeTimers();
     const { names } = mount();
