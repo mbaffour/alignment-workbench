@@ -1597,7 +1597,7 @@ Verify this table against Jalview's `ResidueProperties` at implementation time b
 | **Strong** (`:`) — Gonnet PAM250 score > 0.5 | `STA` `NEQK` `NHQK` `NDEQ` `QHRK` `MILV` `MILF` `HY` `FYW` |
 | **Weak** (`.`) — score ≤ 0.5 | `CSA` `ATV` `SAG` `STNK` `STPA` `SGND` `SNDEQK` `NDEQHK` `NEQHRK` `FVLIM` `HFY` |
 
-Rule: a column earns `:` if there exists **at least one** strong group containing every non-gap residue present. Any gap in the column ⇒ blank by Clustal convention; we keep that default and expose an `ignoreGaps` toggle. The symbol row is exported verbatim in Clustal `.aln` output and rendered as a figure track.
+Rule: a column earns `:` if there exists **at least one** strong group containing every non-gap residue present. Any gap in the column ⇒ blank by Clustal convention; we keep that default and expose an `ignoreGaps` toggle. The symbol row is exported verbatim in Clustal `.aln` output and rendered as a figure track. For DNA and RNA only `*` is used (amended December 2026: the groups are of amino acids, and ClustalW 2.1 itself leaves an A/T or A/G column blank).
 
 ### 9.8 Consensus sequence
 

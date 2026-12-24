@@ -619,18 +619,20 @@ function toClustal(rows){
   let s=`CLUSTAL W (1.81) multiple sequence alignment, written by MSA Workbench Lite; alignment engine: ${engineText()}\n\n`;
   for(let i=0;i<L;i+=w){
     for(const r of rows) s+=r.id.padEnd(nw)+r.seq.slice(i,i+w)+"\n";
-    s+=" ".repeat(nw)+conservationSymbols(rows,i,Math.min(i+w,L))+"\n\n";
+    s+=" ".repeat(nw)+conservationSymbols(rows,i,Math.min(i+w,L),S.alpha.isProt)+"\n\n";
   }
   return s;
 }
-/** Clustal's * : . row (SOUL.md §9.7): any gap in the column leaves it blank. */
-function conservationSymbols(rows,from,to){
+/** Clustal's * : . row (SOUL.md §9.7): any gap in the column leaves it blank. The groups behind : and . are
+    groups of amino acids, so for DNA and RNA only * is used, as in Clustal 2.1's own output. */
+function conservationSymbols(rows,from,to,isProt){
   let s="";
   for(let c=from;c<to;c++){
     const col=rows.map(r=>r.seq[c]).filter(x=>x&&!isGap(x)).map(x=>x.toUpperCase());
     if(col.length<rows.length){s+=" ";continue;}
     const uniq=[...new Set(col)];
     if(uniq.length===1){s+="*";continue;}
+    if(!isProt){s+=" ";continue;}
     const inAll=g=>uniq.every(u=>g.includes(u));
     if(STRONG.some(inAll)) s+=":"; else if(WEAK.some(inAll)) s+="."; else s+=" ";
   }
@@ -868,7 +870,7 @@ function analyse(rows, alpha, opt){
     logo[c]=stack;
   }
   return {L,n,comp,entropy,conservation,occupancy,consensus,consFrac,consShare,infoContent,logo,
-          symbols:conservationSymbols(rows,0,L)};
+          symbols:conservationSymbols(rows,0,L,alpha.isProt)};
 }
 
 /** Pairwise % identity over columns where neither row has a gap (definition shown in UI). */
@@ -1373,7 +1375,8 @@ function figureKey(){
   else if(v.scheme!=="none")
     out.push({title:SCHEME_LABEL[v.scheme]+(v.threshold>0&&S.aligned?`, only in columns with at least ${Math.round(v.threshold*100)}% consensus`:""),...residues(v.scheme)});
   if(S.aligned){
-    if(v.showSymbols) out.push({title:"Symbols: * the same residue in every sequence; : a strongly similar group; . a weakly similar group; blank: neither, or a gap in the column",entries:[]});
+    if(v.showSymbols) out.push({title:prot?"Symbols: * the same residue in every sequence; : a strongly similar group; . a weakly similar group; blank: neither, or a gap in the column"
+      :"Symbols: * the same base in every sequence; blank: any other column",entries:[]});
     if(v.showConsensus) out.push({title:"Consensus row: share of all sequences with the consensus residue",
       entries:[grad(0,1,consensusColor,[[0,"0%"],[1,"100%"]])],
       note:`Letter shown where at least half the residues agree (otherwise ${prot?"x":"n"}); - where fewer than half the sequences have a residue`});
@@ -2150,7 +2153,7 @@ function sidebarHTML(){
   /* tracks */
   h+=`<details class="sect" open><summary>Tracks</summary><div class="body">
     ${chk("tCons","Consensus row",v.showConsensus)}
-    ${chk("tSym","Conservation symbols (* : .)",v.showSymbols)}
+    ${chk("tSym",S.alpha.isProt?"Conservation symbols (* : .)":"Conservation symbols (*)",v.showSymbols)}
     ${chk("tBar","Conservation bars",v.showConservation)}
     ${chk("tOcc","Occupancy",v.showOccupancy)}
     ${chk("tLogo","Sequence logo",v.showLogo)}

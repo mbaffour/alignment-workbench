@@ -20,7 +20,7 @@ describes features that have not been built; what exists is listed here, and wha
 | Build step | None. Download and open. | `npm install && npm run build` |
 | Aligners | Built-in progressive aligner | biomsa (bundled), Kalign 3 and MUSCLE 3 (WebAssembly), and EMBL-EBI's Clustal Omega, MAFFT, T-Coffee, MUSCLE and Kalign |
 | Conservation | Shannon entropy × occupancy | Jensen–Shannon divergence (Capra & Singh 2007) with Henikoff weights |
-| Only here | Annotations and GFF3, sequence logo, `*:.` symbols, ORFs, restriction sites, translation row | The WebAssembly and remote aligners, the engine recommender, both TM-score normalisations |
+| Only here | Annotations and GFF3, sequence logo, `*:.` symbols (`*` only for DNA and RNA), ORFs, restriction sites, translation row | The WebAssembly and remote aligners, the engine recommender, both TM-score normalisations |
 | 3D viewer | 3Dmol.js, fetched from jsDelivr when you first request a structure | 3Dmol.js, bundled |
 
 Both have the same colour schemes, property overlays, legend key, model lookup, superposition,

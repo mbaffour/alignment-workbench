@@ -112,6 +112,7 @@ describe("numbers", () => {
   it("mark similarity only in columns without gaps, as Clustal does (ALI-V1-02)", async () => {
     // by hand: K all; S,T,A strong; C,S,A weak; W,G none; then K with a gap, and S,T with a gap
     load(">a\nKSCWKS\n>b\nKTSG-T\n>c\nKAAWK-");
+    change("#cType", "protein"); // every letter here is also a nucleotide code
     expect(ev("S.ana.symbols")).toBe("*:.   ");
     expect($("#legendText").value).toMatch(/blank: neither, or a gap in the column/);
     expect(ev("toClustal(S.rows)").split("\n")[5]).toBe(" ".repeat(16) + "*:.   ");
@@ -122,6 +123,33 @@ describe("numbers", () => {
     expect(ev("S.rows.length")).toBe(5);
     const gapped = ev("[...S.ana.symbols].map((s,c)=>S.rows.some(r=>r.seq[c]==='-')?s:null).filter(s=>s!==null).join('')");
     expect(gapped).toBe(" ".repeat(17));
+  });
+
+  it("mark only identical columns in DNA and RNA, as Clustal does (ALI-V2-02)", () => {
+    const symbols = () => ev("S.ana.symbols"), text = () => $("#legendText").value;
+    // A and T share the amino-acid group STA, A and G the group SAG: neither means anything for bases.
+    // Clustal 2.1 leaves such columns blank (Biopython's DNA example, opuntia.aln, columns 8 and 13).
+    const dna = ">a\nATGCAGTTACGA\n>b\nTTGCGGTTACGA\n>c\nATGCAGTTACGA";
+    load(dna);
+    expect(ev("S.alpha.type")).toBe("dna");
+    expect(symbols()).toBe(" *** *******");
+    expect(ev("toClustal(S.rows)").split("\n")[5]).toBe(" ".repeat(16) + " *** *******");
+    expect(text()).toMatch(/Symbols: \* the same base in every sequence; blank: any other column/);
+    expect(text()).not.toMatch(/similar group/);
+    expect($("#side").textContent).toMatch(/Conservation symbols \(\*\)/);
+    // Corrected to protein, where the groups do apply, saved and reopened, and back.
+    const saved = () => ev("(()=>{let t;const d=download;download=(n,x)=>{t=x};try{exportProject()}finally{download=d}return t})()");
+    change("#cType", "protein");
+    expect(symbols()).toBe(":***.*******");
+    expect(text()).toMatch(/: a strongly similar group/);
+    expect(load(saved())).toBe("");
+    expect(symbols()).toBe(":***.*******");
+    change("#cType", "dna");
+    expect(load(saved())).toBe("");
+    expect(symbols()).toBe(" *** *******");
+    load(dna.replace(/T/g, "U"));
+    expect(ev("S.alpha.type")).toBe("rna");
+    expect(symbols()).toBe(" *** *******");
   });
 
   it("score columns in the aligner as the pair-by-pair definition does (ALI-R1-21)", () => {
