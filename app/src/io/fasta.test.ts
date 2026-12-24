@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   parseFasta, parseFastaChecked, parseClustal, parseAny, parseAnyChecked,
-  toFasta, toClustal, toPhylipChecked, detectAlphabet, wrapSeq, type Row,
+  toFasta, toClustal, toPhylip, toPhylipChecked, repeatedIds, detectAlphabet, wrapSeq, type Row,
 } from "./fasta";
 
 const R = (id: string, seq: string, desc = ""): Row => ({ id, desc, seq });
@@ -106,8 +106,11 @@ describe("writers", () => {
     expect(parseClustal(toClustal(rows))).toEqual(rows.map((r) => R(r.id, r.seq)));
   });
 
-  it("carries provenance header lines into the Clustal output", () => {
-    expect(toClustal(rows, "# engine: something\n")).toContain("# engine: something");
+  it("carries provenance on the Clustal header line, never as # lines (ALI-R1-20)", () => {
+    const text = toClustal(rows, "alignment engine: something");
+    expect(text.split("\n")[0]).toMatch(/^CLUSTAL W \(1\.81\).*alignment engine: something$/);
+    expect(text).not.toMatch(/^#/m);
+    expect(parseClustal(text).map((r) => r.seq)).toEqual(rows.map((r) => r.seq));
   });
 
   it("reports Phylip 10-character identifier collisions (AW-20)", () => {
@@ -141,5 +144,64 @@ describe("detectAlphabet", () => {
   });
   it("defaults to protein for empty input", () => {
     expect(detectAlphabet([])).toEqual({ isProtein: true, ntType: "dna" });
+  });
+});
+
+describe("Phylip (ALI-R1-06)", () => {
+  const want = [R("alpha", "MKTAYI-KQR"), R("beta_2", "MKTAYIAKQR")];
+
+  it("reads back this app's own export", () => {
+    expect(parseAny(toPhylip(want))).toEqual(want);
+    const long = [R("ABCDEFGHIJKL", "MKTA"), R("b", "MK-A")]; // name fills all ten columns
+    expect(parseAny(toPhylip(long))).toEqual([R("ABCDEFGHIJ", "MKTA"), R("b", "MK-A")]);
+  });
+
+  it("reads interleaved, wrapped sequential and relaxed-name files", () => {
+    expect(parseAny("2 10\nalpha     MKTAY\nbeta_2    MKTAY\n\n          I-KQR\n          IAKQR\n")).toEqual(want);
+    expect(parseAny("2 10\nalpha     MKTAY\nI-KQR\nbeta_2    MKTAY\nIAK\nQR\n")).toEqual(want);
+    expect(parseAny("2 10\nalpha MKTAYI-KQR\nbeta_2 MKTAY IAKQR\n")).toEqual(want);
+    expect(parseAny("2 4\na_name_longer_than_ten MKTA\nb MKTV\n")[0]).toEqual(R("a_name_longer_than_ten", "MKTA"));
+  });
+
+  it("refuses a file whose rows do not match its header", () => {
+    expect(() => parseAny("2 10\nalpha     MKTAYI-KQR\nbeta      MKTAY\n")).toThrow(/Phylip.*do not add up/);
+    expect(() => parseAny("3 10\nalpha     MKTAYI-KQR\nbeta      MKTAYIAKQR\n")).toThrow(/Phylip/);
+  });
+});
+
+describe("formats that cannot be read are refused by name (ALI-R1-06)", () => {
+  const cases: [string, string][] = [
+    ["# STOCKHOLM 1.0\nseqA  MKTAYI-KQR\n//", "Stockholm"],
+    ["#NEXUS\nbegin data;\nmatrix\ns1 ACGT\n;end;", "NEXUS"],
+    ["LOCUS       AB000001  10 bp\nORIGIN", "GenBank"],
+    ["PileUp\n\n   MSF:   10  Type: P", "MSF"],
+    [">P1;CRAB_ANAPL\nALPHA CRYSTALLIN\nMDIT*", "PIR"],
+    ['{"tool":"something else"}', "JSON"],
+    ["@read1\nACGT\n+\nIIII", "FASTQ"],
+  ];
+  for (const [text, name] of cases)
+    it(name, () => expect(() => parseAny(text)).toThrow(new RegExp(name)));
+
+  it("refuses text that is not a list of sequences", () => {
+    expect(() => parseAny("Dear all, please find attached\nthe sequences")).toThrow(/not recognised/);
+  });
+
+  it("finds FASTA after leading text, and says so", () => {
+    const r = parseAnyChecked("my notes > here\n>a\nMKTA\n");
+    expect(r.rows).toEqual([R("a", "MKTA")]);
+    expect(r.warnings[0].kind).toBe("skipped-lines");
+  });
+});
+
+describe("Clustal files with a repeated name (ALI-R1-06)", () => {
+  it("are refused, not welded into one double-length row", () => {
+    const rows = [R("x", "MKTA"), R("x", "MKTV")];
+    expect(repeatedIds(rows)).toEqual(["x"]);
+    expect(() => parseClustal(toClustal(rows))).toThrow(/two rows named "x"/);
+  });
+
+  it("still opens Clustal files written before 0.2.0, with their # lines", () => {
+    const old = "CLUSTAL W (1.81) multiple sequence alignment — MSA Alignment Workbench\n\n# engine: x\n# header\n\na    MVLS\nb    MV-S\n";
+    expect(parseAny(old)).toEqual([R("a", "MVLS"), R("b", "MV-S")]);
   });
 });

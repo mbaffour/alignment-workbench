@@ -21,7 +21,7 @@ export interface Row {
 const SEQ_CHARS = /[^A-Za-z.\-~*]/g;
 
 export interface ParseWarning {
-  kind: "duplicate-id" | "stripped-characters" | "ragged";
+  kind: "duplicate-id" | "stripped-characters" | "ragged" | "skipped-lines" | "phylip-dot";
   message: string;
 }
 
@@ -64,34 +64,129 @@ export function parseFastaChecked(text: string): ParseResult {
   return { rows, warnings: warnings.concat(duplicateIdWarnings(rows), raggedWarning(rows)) };
 }
 
+const SEQ_TOKEN = /^[A-Za-z.\-~*]+$/;
+const lines = (text: string) => text.replace(/\r\n?/g, "\n").split("\n");
+
 export function parseClustal(text: string): Row[] {
+  return parseClustalChecked(text).rows;
+}
+
+/**
+ * Clustal rows are joined across blocks by name, so a name that occurs twice in one block
+ * leaves no way to tell the rows apart. That used to weld them into one double-length row.
+ */
+export function parseClustalChecked(text: string): ParseResult {
   const map = new Map<string, string>(), order: string[] = [];
-  for (const line of text.replace(/\r\n?/g, "\n").split("\n").slice(1)) {
-    if (!line.trim() || /^[\s*:.]+$/.test(line)) continue;
-    const m = line.match(/^(\S+)\s+([A-Za-z\-.*]+)\s*\d*\s*$/);
-    if (!m) continue;
+  let block = new Set<string>(), skipped = 0;
+  for (const line of lines(text).slice(1)) {
+    if (!line.trim() || /^[\s*:.]+$/.test(line)) { block = new Set(); continue; }
+    if (line.startsWith("#")) continue; // provenance lines this app wrote before 0.2.0
+    const m = line.match(/^(\S+)\s+([A-Za-z\-.~*]+)\s*\d*\s*$/);
+    if (!m) { skipped++; continue; }
+    if (block.has(m[1]))
+      throw new Error(
+        `This Clustal file has two rows named "${m[1]}" in the same block, so their pieces cannot be ` +
+          `told apart. Rename one of them, or load the alignment as FASTA.`
+      );
+    block.add(m[1]);
     if (!map.has(m[1])) { map.set(m[1], ""); order.push(m[1]); }
     map.set(m[1], map.get(m[1])! + m[2]);
   }
-  return order.map((id) => ({ id, desc: "", seq: map.get(id)! }));
+  const rows = order.map((id) => ({ id, desc: "", seq: map.get(id)! }));
+  const warnings: ParseWarning[] = skipped
+    ? [{ kind: "skipped-lines", message: `${skipped} line${skipped === 1 ? " was" : "s were"} not in Clustal format and ${skipped === 1 ? "was" : "were"} left out.` }]
+    : [];
+  return { rows, warnings: warnings.concat(raggedWarning(rows)) };
+}
+
+/**
+ * Phylip, sequential or interleaved, with strict (first 10 characters) or relaxed
+ * (up to the first space) names. The header gives the number of rows and columns, so a
+ * reading is accepted only if every row comes out at exactly that length.
+ */
+export function parsePhylip(text: string): ParseResult {
+  const all = lines(text);
+  const [n, L] = all[0].trim().split(/\s+/).map(Number);
+  const body = all.slice(1).filter((l) => l.trim());
+  const strip = (s: string) => s.replace(/\s/g, "");
+  const strict = (l: string): [string, string] => [l.slice(0, 10).trim(), strip(l.slice(10))];
+  const relaxed = (l: string): [string, string] => {
+    const m = l.trim().match(/^(\S+)\s*(.*)$/)!;
+    return [m[1], strip(m[2])];
+  };
+
+  const sequential = (split: typeof strict): Row[] | null => {
+    const rows: Row[] = [];
+    let i = 0;
+    while (rows.length < n && i < body.length) {
+      let [id, seq] = split(body[i++]);
+      while (seq.length < L && i < body.length) seq += strip(body[i++]);
+      rows.push({ id, desc: "", seq });
+    }
+    return i === body.length ? rows : null;
+  };
+  const interleaved = (split: typeof strict): Row[] | null => {
+    if (body.length % n) return null;
+    const rows = body.slice(0, n).map((l) => { const [id, seq] = split(l); return { id, desc: "", seq }; });
+    body.slice(n).forEach((l, i) => (rows[i % n].seq += strip(l)));
+    return rows;
+  };
+
+  for (const read of [interleaved, sequential])
+    for (const split of [strict, relaxed]) {
+      const rows = n > 0 ? read(split) : null;
+      if (!rows || rows.length !== n || rows.some((r) => !r.id || r.seq.length !== L || !SEQ_TOKEN.test(r.seq))) continue;
+      const warnings = duplicateIdWarnings(rows);
+      if (rows.slice(1).some((r) => r.seq.includes(".")))
+        warnings.push({ kind: "phylip-dot", message: 'This Phylip file contains ".", read here as a gap. Some programs use it for "same as the first sequence".' });
+      return { rows, warnings };
+    }
+  throw new Error(
+    `This looks like a Phylip file for ${n} sequences of ${L} columns, but its rows do not add up to that. Nothing was loaded.`
+  );
 }
 
 export function parseAny(text: string): Row[] {
   return parseAnyChecked(text).rows;
 }
 
+const READS = "This tool reads FASTA, aligned FASTA, Clustal and Phylip.";
+/** Formats recognised only so they can be refused by name, not read as sequences. */
+const NOT_READ: [RegExp, string][] = [
+  [/^\{|^\[/, "a JSON file, but not a project saved by this tool"],
+  [/^#\s*STOCKHOLM/i, "Stockholm"],
+  [/^#NEXUS/i, "NEXUS"],
+  [/^LOCUS\s/, "GenBank"],
+  [/^ID\s{3}/, "EMBL or UniProt flat file"],
+  [/^(!!\w+|PileUp)/, "GCG/MSF"],
+  [/^[^>\n][^\n]*\bMSF:\s*\d+/m, "GCG/MSF"],
+  [/^>(P1|F1|DL|DC|RL|RC|N1|N3|XX);/, "PIR/NBRF"],
+  [/^@\S.*\n[A-Za-z.]+\s*\n\+/, "FASTQ"],
+  [/^</, "XML or HTML"],
+  [/^(ATOM|HEADER|HETATM|data_)/, "a structure file"],
+];
+
+/** Read sequences from text. Throws, naming the format, rather than guess at one it cannot read. */
 export function parseAnyChecked(text: string): ParseResult {
-  const t = text.trim();
+  const t = text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").trim();
   if (!t) return { rows: [], warnings: [] };
+  for (const [re, name] of NOT_READ)
+    if (re.test(t)) throw new Error(`This looks like ${name}, which cannot be loaded here. ${READS}`);
   if (t[0] === ">") return parseFastaChecked(t);
-  if (/^CLUSTAL|^MUSCLE|^MAFFT/i.test(t)) {
-    const rows = parseClustal(t);
-    return { rows, warnings: duplicateIdWarnings(rows).concat(raggedWarning(rows)) };
+  if (/^(CLUSTAL|MUSCLE|MAFFT|KALIGN|T-COFFEE|PROBCONS)\b/i.test(t)) return parseClustalChecked(t);
+  if (/^\d+\s+\d+\s*$/.test(t.split("\n", 1)[0])) return parsePhylip(t);
+  const header = t.search(/^>/m);
+  if (header > 0) {
+    const res = parseFastaChecked(t.slice(header));
+    res.warnings.unshift({ kind: "skipped-lines", message: `Text before the first ">" was left out.` });
+    return res;
   }
-  if (t.includes(">")) return parseFastaChecked(t.slice(t.indexOf(">")));
-  const rows = t.split("\n").map((l) => cleanSeqLine(l.trim()))
-    .filter((l) => l.length)
-    .map((seq, i) => ({ id: `seq${i + 1}`, desc: "", seq }));
+  // Bare sequences, one per line: only when every line is a single run of residue letters.
+  const bare = t.split("\n").map((l) => l.trim()).filter(Boolean);
+  const odd = bare.find((l) => !SEQ_TOKEN.test(l));
+  if (odd !== undefined)
+    throw new Error(`The format was not recognised (at "${odd.slice(0, 40)}${odd.length > 40 ? "…" : ""}"). ${READS} Nothing was loaded.`);
+  const rows = bare.map((seq, i) => ({ id: `seq${i + 1}`, desc: "", seq }));
   return { rows, warnings: raggedWarning(rows) };
 }
 
@@ -114,7 +209,7 @@ function duplicateIdWarnings(rows: Row[]): ParseWarning[] {
   }];
 }
 
-/** Ragged input is padded by rectangularise(); say so rather than padding silently. */
+/** An alignment with rows of nearly equal length has probably lost something. */
 function raggedWarning(rows: Row[]): ParseWarning[] {
   const lens = new Set(rows.map((r) => r.seq.length));
   if (rows.length < 2 || lens.size === 1) return [];
@@ -125,7 +220,7 @@ function raggedWarning(rows: Row[]): ParseWarning[] {
   return [{
     kind: "ragged",
     message: `This looks like an alignment, but the rows are not all the same length ` +
-      `(${min}–${max} columns). Short rows were padded with gaps on the right.`,
+      `(${min}–${max} columns), so they are treated as unaligned. Press Align, or correct the file.`,
   }];
 }
 
@@ -134,11 +229,15 @@ export const wrapSeq = (s: string, w = 60) => s.match(new RegExp(`.{1,${w}}`, "g
 export const toFasta = (rows: Row[]) =>
   rows.map((r) => `>${r.id}${r.desc ? " " + r.desc : ""}\n${wrapSeq(r.seq).join("\n")}`).join("\n") + "\n";
 
-export function toClustal(rows: Row[], headerLines = ""): string {
+/**
+ * `provenance` goes on the first line. Clustal has no comments: "#" lines under the header
+ * made Biopython reject the file.
+ */
+export function toClustal(rows: Row[], provenance = ""): string {
   const w = 60, L = rows.length ? rows[0].seq.length : 0;
   const nw = Math.max(16, ...rows.map((r) => r.id.length + 2));
-  let s = "CLUSTAL W (1.81) multiple sequence alignment — MSA Alignment Workbench\n\n";
-  if (headerLines) s += headerLines.trimEnd() + "\n\n";
+  let s = "CLUSTAL W (1.81) multiple sequence alignment, written by MSA Alignment Workbench" +
+    (provenance ? `; ${provenance.replace(/\s+/g, " ").trim()}` : "") + "\n\n";
   for (let i = 0; i < L; i += w) {
     for (const r of rows) s += r.id.padEnd(nw) + r.seq.slice(i, i + w) + "\n";
     s += "\n";
@@ -187,3 +286,7 @@ export function detectAlphabet(rows: Row[]): { isProtein: boolean; ntType: "dna"
   if (nt / tot >= 0.85) return { isProtein: false, ntType: u > t ? "rna" : "dna" };
   return { isProtein: true, ntType: "dna" };
 }
+
+/** Names that occur more than once: formats that join rows by name cannot carry them. */
+export const repeatedIds = (rows: Row[]): string[] =>
+  [...new Set(rows.map((r) => r.id).filter((id, i, all) => all.indexOf(id) !== i))];
