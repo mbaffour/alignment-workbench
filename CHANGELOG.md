@@ -2,7 +2,83 @@
 
 All notable changes to alignment-workbench are documented here.
 
-## [Unreleased] — 2026-09-12 (audit fixes, branch `claude/audit-2026-09`)
+## [0.2.0] — 2026-12-24 (improvement loop, branch `claude/loop-2026-12`)
+
+`LOOP-2026-12.md` lists every finding with its status, timings, and what could not be verified.
+
+### Numbers change
+
+- **Numbers change: DNA and RNA conservation (JSD), `/app`.** Bases were scored against the amino-acid
+  background, so equally invariant columns differed by base and U scored 0. The background is now 0.25 per
+  base with U read as T. Example, an invariant column: A 0.798, C 0.918, G 0.789, T 0.844, U 0.000 are all
+  0.5488 now. (ALI-R1-01)
+- **Numbers change: protein conservation (JSD) in columns with gaps and their neighbours, `/app`.** The gap rules
+  now follow SOUL.md §9.5: columns with more than 30 % gaps are not scored (the code dropped only those above
+  70 %, and reported them as 0), occupancy is Henikoff-weighted, and it is applied before the window. Unscored
+  columns are blank in the figure, empty in the CSV and left out of the mean. Example, the seven globins:
+  146 of 163 columns scored, mean 0.637 (was 0.579 over all 163), mean change 0.009 per scored column, largest
+  0.094 (column 21, 0.481 to 0.575). Alignments without gaps are unchanged. (ALI-R1-09)
+- **Numbers change: pI and net charge with the Bjellqvist pKa set, both versions.** The N-terminal pKa was 9.6; it
+  is 7.5, with the published values that depend on the first and last residue. Results now match Biopython to
+  0.01. Example: human myoglobin pI 7.71 to 7.14, α-globin 9.01 to 8.72. The default set (EMBOSS) and Lehninger
+  are unchanged. (ALI-R1-08)
+- **Numbers change: overlay smoothing defaults, both versions.** Each scale starts at its own window: Hopp–Woods 7,
+  volume and polarity 1 (all started at 9). Residues without a value are blank instead of 0: a lone X had a
+  volume of 0 Å³. (ALI-R1-24)
+- **Numbers change: consensus row, both versions.** A column where fewer than half the sequences have a residue shows
+  `-`, as SOUL.md §9.8 requires, and ties go to the lowest letter whatever the row order. Example: the insertion
+  found in one of seven globins no longer appears as consensus. The shading is now the share of all
+  sequences. (ALI-R1-23)
+- **Numbers change: `msa-lite.html` on lowercase, numbered, tagged or uneven input.** Lowercase residues had zero
+  charge, 0 % GC and no ORFs; digits and spaces in numbered FASTA became residues and gaps; rows longer than the
+  first were cut to its length. A row that is not part of the AlphaFold model's sequence was mapped with offset 0:
+  residue 5 of a tagged construct was painted on model residue 5 instead of 3. Such a model is now refused.
+  IUPAC-rich DNA is no longer taken for protein. (ALI-R1-05, 12, 19)
+- **Numbers change: identity, conservation and consensus are not reported for unaligned sequences, both versions.**
+  The globins showed 17.9 % mean identity before Align and 35.3 % after; now nothing is shown before. (ALI-R1-12)
+
+### Added
+
+- **Legend key for every figure, in both versions**: standalone SVG and PNG, one switch to place it on the figure, and a
+  legend text to copy. It is read from the figure's own settings and colours. (ALI-R1-07)
+- Phylip reading, sequential and interleaved. (ALI-R1-06)
+- A Protein / DNA / RNA selector. (ALI-R1-27)
+- A Cancel button for alignments, and the EMBL-EBI job id in the status line and in exports. (ALI-R1-11)
+
+### Fixed
+
+- Loading new data while an alignment or a structure was being computed put the old residues, or the old model, under
+  the new names. Late results are discarded, with a message. (ALI-R1-02)
+- Clicking a column in a wrapped figure highlighted a residue 80 columns too early for each line. (ALI-R1-03)
+- Kalign and MUSCLE in the browser failed every time. The script that hosts copies of them fetched from an address
+  that no longer exists, and now fails visibly. (ALI-R1-04)
+- Stockholm, NEXUS, project files and other text were read as sequences, names included. They are refused by name, or,
+  for projects, opened as projects from any loading route. A Clustal file with a repeated name is refused
+  instead of joined into one row. (ALI-R1-06)
+- Large sets no longer pre-select EMBL-EBI, and nothing goes to EMBL-EBI or ESMFold, from either version, before
+  a dialog is confirmed. Escape means no. (ALI-R1-10)
+- EMBL-EBI jobs ask for FASTA with each tool's own parameter, read Clustal if that is what comes back, and survive up
+  to four failed status checks in a row. Tested against a simulated service only. (ALI-R1-11)
+- Sliders work when dragged. (ALI-R1-13)
+- A reloaded project keeps the engine that made it, and `msa-lite.html` records the engine instead of always naming its
+  own. (ALI-R1-14)
+- Import warnings are shown in full, and stay until dismissed. (ALI-R1-15)
+- At phone width the page scrolls, settings fold away and the 3D panel is a sheet that can be closed. (ALI-R1-16)
+- The Clustal export opens in Biopython: provenance is on the header line. (ALI-R1-20)
+- PNG files record their resolution; captions wrap; overlay settings are stated in the caption; `msa-lite.html`
+  exports on white without the selection box; no `rgba()` colours. (ALI-R1-25)
+- Dialogs close with Escape and keep the focus. (ALI-R1-26)
+- On the dark theme, letters on coloured cells were light on pale and could not be read; they are dark.
+
+### Changed
+
+- "ClustalX" is now called "Clustal residue colours (fixed)": ClustalX colours by column composition, which neither
+  version does. (ALI-R1-18)
+- The `msa-lite.html` aligner is about seven to ten times faster with identical output. (ALI-R1-21)
+- Slider drags redraw at most once per frame, and the identity matrix is five times faster. (ALI-R1-22)
+- README rewritten to describe what exists; everything unbuilt is in one Planned list. (ALI-R1-17)
+
+## [0.1.0] — 2026-09-12 (audit fixes, branch `claude/audit-2026-09`)
 
 Fixes from an independent audit (`AUDIT-2026-09.md` has the full disposition table). `app/package.json`
 stays at `0.1.0`; no version bump was made as part of this pass.

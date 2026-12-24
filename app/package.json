@@ -1,6 +1,6 @@
 {
   "name": "msa-alignment-workbench",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Browser-based multiple sequence alignment workbench — align, curate, annotate, analyse, fold and superpose structures, export journal-ready figures. Static, no backend.",
   "license": "MIT",
   "type": "module",
