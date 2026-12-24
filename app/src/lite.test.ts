@@ -80,6 +80,16 @@ describe("reading files (ALI-R1-06, ALI-R1-19)", () => {
     expect(ev("S.ana.conservation[8]")).toBeCloseTo((Math.log2(20) - 1) / Math.log2(20), 6); // 0.769; as DNA it was 0.5
   });
 
+  it("reads DNA with inosine (I) as protein: current rule, waiting on the owner (ALI-V3-01)", () => {
+    load(">a\nATGGACCAYTGYACIGGAAA\n>b\nATGGACCAYTGYACIGGTAA");
+    expect(ev("S.alpha.type")).toBe("protein");
+    expect(ev("S.ana.symbols[17]")).toBe(":"); // the A/T column
+    expect(ev("S.ana.conservation[17]")).toBeCloseTo((Math.log2(20) - 1) / Math.log2(20), 6); // 0.769
+    change("#cType", "dna"); // the selector corrects it
+    expect(ev("S.ana.symbols[17]")).toBe(" ");
+    expect(ev("S.ana.conservation[17]")).toBeCloseTo(0.5, 6);
+  });
+
   it("gives lowercase input the values of uppercase", () => {
     const charges = (seq: string) => { load(`>a\n${seq}\n>b\n${seq}`); change("#cOverlay", "charge"); return Array.from(ev("S.overlayVals[0]")); };
     const upper = charges("MKDEKRHL");

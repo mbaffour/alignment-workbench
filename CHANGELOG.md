@@ -19,6 +19,13 @@ All notable changes to alignment-workbench are documented here.
   the K/M column goes from 0.5 to 0.769. `msa-lite.html` had read these as protein until 0.2.0. A peptide with none of those nine letters
   can still be taken for DNA: of random single peptides, 1.3 % at 10 residues (2.0 % in 0.2.1) and 0.03 % at 20 (0.23 %).
   The status line names the type, and the selector corrects it. (ALI-V1-03)
+- Numbers change: **DNA and RNA with inosine (I) are read as protein, both versions.** This is a cost of the rule
+  above: I is also how inosine is written in primers and tRNA, and one I among 50 letters or fewer is enough. 0.2.1 read
+  such files as DNA or RNA. Example: `ATGGACCAYTGYACIGGAAA` beside `ATGGACCAYTGYACIGGTAA`. In `/app`, JSD in the A/T
+  column (18) goes from 0.430 to 0.753 and in the invariant G before it from 0.525 to 0.798, and the letters get
+  amino-acid colours. In `msa-lite.html`, conservation in the A/T column goes from 0.5 to 0.769, and it keeps the `:`
+  that other DNA columns like it lose above (ALI-V2-02). The status line names the type: choose DNA or RNA in the
+  selector to correct it. Whether to keep the rule is waiting on the owner. (ALI-V3-01)
 
 ### Fixed
 

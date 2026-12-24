@@ -3,6 +3,7 @@ import {
   parseFasta, parseFastaChecked, parseClustal, parseAny, parseAnyChecked,
   toFasta, toClustal, toPhylip, toPhylipChecked, repeatedIds, detectAlphabet, wrapSeq, type Row,
 } from "./fasta";
+import { computeConservation } from "../analysis/conservation";
 
 const R = (id: string, seq: string, desc = ""): Row => ({ id, desc, seq });
 
@@ -148,6 +149,22 @@ describe("detectAlphabet", () => {
     for (const c of "EFILPQZJO") expect(detectAlphabet([R("a", "ACGT".repeat(12) + "A" + c)]).isProtein).toBe(true); // 1 in 50 = 2 %
     expect(detectAlphabet([R("a", "ACGT".repeat(12) + "ACE")]).isProtein).toBe(false); // 1 in 51: a stray character
     expect(detectAlphabet([R("a", "GACNNKNNKRYSWKMBDHVNNACGTTGCA")]).isProtein).toBe(false); // a degenerate primer
+  });
+  it("reads DNA or RNA with inosine (I) as protein: current rule, waiting on the owner (ALI-V3-01)", () => {
+    // Pins SOUL.md §7.2 rule A as it stands. One I in 50 letters or fewer is enough.
+    const seqs = ["ATGGACCAYTGYACIGGAAA", "ATGGACCAYTGYACIGGTAA"];
+    const rows = seqs.map((s, i) => R(`s${i}`, s));
+    expect(detectAlphabet(rows).isProtein).toBe(true);
+    expect(detectAlphabet(rows.map((r) => R(r.id, r.seq.replace("I", "N")))).isProtein).toBe(false);
+    expect(detectAlphabet(rows.map((r) => R(r.id, r.seq.replace("I", "N").replace(/T/g, "U"))))).toEqual({ isProtein: false, ntType: "rna" });
+    expect(detectAlphabet(rows.map((r) => R(r.id, r.seq.replace(/T/g, "U")))).isProtein).toBe(true);
+    // JSD of the invariant G (column 17) and the A/T column (18), as the app scores each type.
+    const asRead = computeConservation(seqs, { alphabetSize: 20 }).jsd;
+    const asDna = computeConservation(seqs, { alphabetSize: 4 }).jsd; // after choosing DNA in the selector
+    expect(asRead[16]).toBeCloseTo(0.7978, 4);
+    expect(asRead[17]).toBeCloseTo(0.7535, 4);
+    expect(asDna[16]).toBeCloseTo(0.525, 4);
+    expect(asDna[17]).toBeCloseTo(0.43, 4);
   });
   it("defaults to protein for empty input", () => {
     expect(detectAlphabet([])).toEqual({ isProtein: true, ntType: "dna" });
