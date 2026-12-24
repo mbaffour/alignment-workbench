@@ -20,6 +20,7 @@ import {
   alignmentToSVG, columnAt, svgToPngBlob, PROTEIN_SCHEMES, NUCLEOTIDE_SCHEMES, SCHEME_LABELS,
   diverging, viridis, type SvgOptions, type SvgResult, type Track,
 } from "./render/svg";
+import { DEFER_ABOVE, drawRowsInView, endDeferredRows } from "./render/screen";
 import { figureKey, keyToSVG, legendText } from "./render/key";
 import { WASM_ENGINES, alignWithWasm, recommendAligner, inputStats, type WasmTool } from "./engines/wasm";
 import { reattachAligned, degap } from "./engines/reattach";
@@ -172,10 +173,13 @@ const isDark = () =>
 
 function render() {
   if (pendingRender) { cancelAnimationFrame(pendingRender); pendingRender = 0; }
+  endDeferredRows();
   if (!S.map) { $("#view").innerHTML = welcomeHtml(); return; }
-  const fig = alignmentToSVG(S.shown, figureOptions(isDark() ? "dark" : "light"));
+  const deferRows = S.map.rowCount * S.map.length > DEFER_ABOVE;
+  const fig = alignmentToSVG(S.shown, { ...figureOptions(isDark() ? "dark" : "light"), deferRows });
   lastFigure = fig;
   $("#view").innerHTML = fig.svg.slice(fig.svg.indexOf("<svg"));
+  if (deferRows) drawRowsInView($("#view"), fig.rows);
   attachColumnClicks();
   refreshLegendText();
 }

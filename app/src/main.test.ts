@@ -240,3 +240,14 @@ describe("phone layout (ALI-R1-16)", () => {
       expect(css).toMatch(/body\.side-open #side\{display:block\}/);
     });
 });
+
+describe("a large alignment (ALI-R1-22)", () => {
+  it("is exported whole, at once, while the screen is still being drawn", async () => {
+    const seq = "MKTAYIAKQR".repeat(21);
+    paste(Array.from({ length: 101 }, (_, i) => `>row${i}\n${seq}`).join("\n"));
+    const names = (root: ParentNode) => [...root.querySelectorAll("text[text-anchor=end]")].filter((t) => /^row/.test(t.textContent!)).length;
+    expect(names($("#view"))).toBeLessThan(101);
+    const file = new DOMParser().parseFromString(await exported("svg"), "image/svg+xml");
+    expect(names(file)).toBe(101);
+  });
+});

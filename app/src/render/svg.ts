@@ -52,6 +52,22 @@ export interface SvgOptions {
   /** draw the legend key under the alignment */
   showKey?: boolean;
   theme?: "light" | "dark";
+  /**
+   * Leave the sequence rows out of `svg` and return them as `rows`, to be drawn into the empty
+   * `<g class="rows">` one at a time. For the screen only: a file must hold every row.
+   */
+  deferRows?: boolean;
+}
+
+/** The sequence rows of every block, in reading order. */
+export interface DeferredRows {
+  count: number;
+  /** columns in a full row */
+  columns: number;
+  height: number;
+  /** top of a row, in figure coordinates */
+  y(index: number): number;
+  draw(index: number): string;
 }
 
 /** Where the columns are: what a click on the figure has to be mapped back through. */
@@ -66,7 +82,7 @@ export interface FigureLayout {
   columns: number;
 }
 
-export interface SvgResult { svg: string; width: number; height: number; layout: FigureLayout }
+export interface SvgResult { svg: string; width: number; height: number; layout: FigureLayout; rows: DeferredRows }
 
 /** The alignment column under a point in figure coordinates, or -1. Knows about wrapping. */
 export function columnAt(l: FigureLayout, x: number, y: number): number {
@@ -136,15 +152,62 @@ export function alignmentToSVG(rows: readonly Row[], opts: SvgOptions): SvgResul
   /** identity shading is mixed with the background, so on the dark theme it is dark too */
   const tinted = opts.scheme === "identity" && !opts.overlay;
 
+  const letterXs = Array.from({ length: columnsDrawn }, (_, i) => (gridX + i * cw + cw / 2).toFixed(1));
+  const fullXs = letterXs.join(" "), lastXs = letterXs.slice(0, L - (blocks - 1) * perBlock).join(" ");
+  const xsOf = (b: number) => (b < blocks - 1 ? fullXs : lastXs);
+  const rowY = (b: number, r: number) => pad + b * blockH + rulerH + r * ch;
+
+  const drawRow = (b: number, r: number): string => {
+    const c0 = b * perBlock, c1 = Math.min(L, c0 + perBlock), xs = xsOf(b), y = rowY(b, r);
+    const out: string[] = [];
+    out.push(
+      `<text x="${(pad + labelW - 8).toFixed(1)}" y="${(y + ch * 0.74).toFixed(1)}" text-anchor="end" ` +
+      `font-size="${Math.min(12, ch - 3)}" fill="${fg}" font-family="sans-serif">${escapeXml(rows[r].id.slice(0, 30))}</text>`
+    );
+    const seq = rows[r].seq;
+    let runStart = -1;
+    let runColor: string | null = null;
+    let onColor = "", onBackground = ""; // the dark theme's letters, split by what is behind them
+    for (let c = c0; c <= c1; c++) {
+      const color = c < c1 ? cellColor(seq[c] ?? "-", c, r, opts) : null;
+      if (opts.theme === "dark" && c < c1) {
+        const letter = isGap(seq[c]) ? "-" : seq[c].toUpperCase();
+        const pale = color !== null && !tinted;
+        onColor += pale ? letter : " ";
+        onBackground += pale ? " " : letter;
+      }
+      if (color !== runColor) {
+        if (runColor !== null && runStart >= 0) {
+          const x = gridX + (runStart - c0) * cw;
+          const w = (c - runStart) * cw;
+          out.push(`<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${ch}" fill="${runColor}"/>`);
+        }
+        runColor = color;
+        runStart = c;
+      }
+    }
+    if (drawLetters) {
+      const letters = (s: string, fill: string) => out.push(
+        `<text x="${xs}" y="${(y + ch * 0.74).toFixed(1)}" text-anchor="middle" font-size="${fontPx.toFixed(1)}" ` +
+        `font-family="monospace" fill="${fill}" xml:space="preserve">${escapeXml(s)}</text>`
+      );
+      if (opts.theme === "dark") {
+        // The cell colours are the same in both themes and mostly pale: light letters vanish on them.
+        if (onColor.trim()) letters(onColor, THEMES.light.fg);
+        if (onBackground.trim()) letters(onBackground, fg);
+      } else letters(seq.slice(c0, c1).toUpperCase().replace(/[.~ ]/g, "-"), fg);
+    }
+    return out.join("");
+  };
+
   const out: string[] = [];
   out.push(`<rect x="0" y="0" width="${width}" height="${height}" fill="${bg}"/>`);
 
   for (let b = 0; b < blocks; b++) {
     const c0 = b * perBlock;
     const c1 = Math.min(L, c0 + perBlock);
-    const k = c1 - c0;
     const top = pad + b * blockH;
-    const xs = Array.from({ length: k }, (_, i) => (gridX + i * cw + cw / 2).toFixed(1)).join(" ");
+    const xs = xsOf(b);
 
     // ruler
     out.push(`<g font-size="9" fill="${muted}" font-family="monospace">`);
@@ -160,46 +223,7 @@ export function alignmentToSVG(rows: readonly Row[], opts: SvgOptions): SvgResul
 
     // sequence rows
     const rowTop = top + rulerH;
-    for (let r = 0; r < n; r++) {
-      const y = rowTop + r * ch;
-      out.push(
-        `<text x="${(pad + labelW - 8).toFixed(1)}" y="${(y + ch * 0.74).toFixed(1)}" text-anchor="end" ` +
-        `font-size="${Math.min(12, ch - 3)}" fill="${fg}" font-family="sans-serif">${escapeXml(rows[r].id.slice(0, 30))}</text>`
-      );
-      const seq = rows[r].seq;
-      let runStart = -1;
-      let runColor: string | null = null;
-      let onColor = "", onBackground = ""; // the dark theme's letters, split by what is behind them
-      for (let c = c0; c <= c1; c++) {
-        const color = c < c1 ? cellColor(seq[c] ?? "-", c, r, opts) : null;
-        if (opts.theme === "dark" && c < c1) {
-          const letter = isGap(seq[c]) ? "-" : seq[c].toUpperCase();
-          const pale = color !== null && !tinted;
-          onColor += pale ? letter : " ";
-          onBackground += pale ? " " : letter;
-        }
-        if (color !== runColor) {
-          if (runColor !== null && runStart >= 0) {
-            const x = gridX + (runStart - c0) * cw;
-            const w = (c - runStart) * cw;
-            out.push(`<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${ch}" fill="${runColor}"/>`);
-          }
-          runColor = color;
-          runStart = c;
-        }
-      }
-      if (drawLetters) {
-        const letters = (s: string, fill: string) => out.push(
-          `<text x="${xs}" y="${(y + ch * 0.74).toFixed(1)}" text-anchor="middle" font-size="${fontPx.toFixed(1)}" ` +
-          `font-family="monospace" fill="${fill}" xml:space="preserve">${escapeXml(s)}</text>`
-        );
-        if (opts.theme === "dark") {
-          // The cell colours are the same in both themes and mostly pale: light letters vanish on them.
-          if (onColor.trim()) letters(onColor, THEMES.light.fg);
-          if (onBackground.trim()) letters(onBackground, fg);
-        } else letters(seq.slice(c0, c1).toUpperCase().replace(/[.~ ]/g, "-"), fg);
-      }
-    }
+    if (!opts.deferRows) for (let r = 0; r < n; r++) out.push(drawRow(b, r));
 
     let cy = rowTop + n * ch;
 
@@ -236,6 +260,7 @@ export function alignmentToSVG(rows: readonly Row[], opts: SvgOptions): SvgResul
     }
   }
 
+  if (opts.deferRows) out.push(`<g class="rows"></g>`);
   if (key) out.push(`<g transform="translate(${pad},${keyTop})">${key.markup}</g>`);
   caption.forEach((l, i) =>
     out.push(`<text x="${pad}" y="${captionTop + 10 + i * 13}" font-size="10" fill="${muted}">${escapeXml(l)}</text>`));
@@ -249,6 +274,11 @@ export function alignmentToSVG(rows: readonly Row[], opts: SvgOptions): SvgResul
   return {
     svg, width, height,
     layout: { gridX, gridY: pad, cellW: cw, perBlock, blocks, blockH, blockGap, columns: L },
+    rows: {
+      count: blocks * n, columns: perBlock, height: ch,
+      y: (i) => rowY(Math.floor(i / n), i % n),
+      draw: (i) => drawRow(Math.floor(i / n), i % n),
+    },
   };
 }
 
