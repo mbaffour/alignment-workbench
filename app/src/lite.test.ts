@@ -8,7 +8,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { JSDOM } from "jsdom";
-import { parseAnyChecked, toPhylip } from "./io/fasta";
+import { detectAlphabet, parseAnyChecked, toPhylip } from "./io/fasta";
 import { PKA_SETS, PROPERTY_SCALES, isoelectricPoint, netCharge, windowedScale } from "./properties/scales";
 import { consensusOf, compositionMatrix } from "./analysis/conservation";
 import { setPngDpi } from "./render/svg";
@@ -61,6 +61,16 @@ describe("reading files (ALI-R1-06, ALI-R1-19)", () => {
     expect(JSON.parse(read(file(150)))).toEqual([{ id: "Arabidopsi", desc: "", seq: a }, { id: "Zeamaysxyz", desc: "", seq: b }]);
     win.__t = file(150);
     expect(ev("parseAny(__t).warnings.join()")).toBe(parseAnyChecked(file(150)).warnings.map((w) => w.message).join());
+  });
+
+  it("tells protein from DNA as the full app does, short peptides included (ALI-V1-03)", () => {
+    for (const [text, type] of [[">a\nARTKQTARKSTGG\n>b\nARTKQTARMSTGG", "protein"], [">a\nGACNNKNNKRYSWKMBDHVNNACGTTGCA", "dna"],
+      [">a\n" + "ACGT".repeat(12) + "ACE", "dna"], [">a\n" + "ACGU".repeat(12) + "Ae", "protein"], [">a\nACGUACGU", "rna"]]) {
+      load(text);
+      expect(ev("S.alpha.type")).toBe(type);
+      const app = detectAlphabet(parseAnyChecked(text).rows);
+      expect(app.isProtein ? "protein" : app.ntType).toBe(type);
+    }
   });
 
   it("gives lowercase input the values of uppercase", () => {

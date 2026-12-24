@@ -142,6 +142,13 @@ describe("detectAlphabet", () => {
   it("does not mistake a protein for DNA because of shared letters", () => {
     expect(detectAlphabet([R("a", "MEEPQSDPSVEPPLSQETFSDLWKLLPENNVLSPLPSQAMDDLMLSPDDIEQWFTEDPGP")]).isProtein).toBe(true);
   });
+  it("reads a short peptide as protein by the letters no nucleotide code uses (ALI-V1-03)", () => {
+    // Histone H3 1-13 and its K10M variant. One Q in 13 letters; everything else is also an IUPAC code.
+    expect(detectAlphabet([R("a", "ARTKQTARKSTGG"), R("b", "ARTKQTARMSTGG")]).isProtein).toBe(true);
+    for (const c of "EFILPQZJO") expect(detectAlphabet([R("a", "ACGT".repeat(12) + "A" + c)]).isProtein).toBe(true); // 1 in 50 = 2 %
+    expect(detectAlphabet([R("a", "ACGT".repeat(12) + "ACE")]).isProtein).toBe(false); // 1 in 51: a stray character
+    expect(detectAlphabet([R("a", "GACNNKNNKRYSWKMBDHVNNACGTTGCA")]).isProtein).toBe(false); // a degenerate primer
+  });
   it("defaults to protein for empty input", () => {
     expect(detectAlphabet([])).toEqual({ isProtein: true, ntType: "dna" });
   });

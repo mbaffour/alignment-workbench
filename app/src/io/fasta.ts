@@ -309,19 +309,26 @@ export const toPhylip = (rows: Row[]) => toPhylipChecked(rows).text;
  * nucleotide, which is what used to classify an ambiguity-rich DNA alignment as protein
  * (AW-23). Counting them *for* nucleotide would be worse — 14 of the 20 amino acids
  * share a letter with the IUPAC set.
+ *
+ * Nine letters mean nothing in the nucleotide code, so 2 % of them settles it first
+ * (SOUL.md §7.2, rule A). Without that rule a short peptide such as ARTKQTARKSTGG counted
+ * as DNA (ALI-V1-03). A peptide with none of the nine still can.
  */
 const IUPAC_AMBIGUOUS = "RYSWKMBDHV";
+const PROTEIN_ONLY = "EFILPQZJO";
 
 export function detectAlphabet(rows: Row[]): { isProtein: boolean; ntType: "dna" | "rna" } {
-  let nt = 0, tot = 0, u = 0, t = 0;
+  let nt = 0, tot = 0, u = 0, t = 0, letters = 0, proteinOnly = 0;
   for (const r of rows) for (const c of r.seq.toUpperCase()) {
     if ("-.~ ".includes(c)) continue;
+    letters++;
+    if (PROTEIN_ONLY.includes(c)) proteinOnly++;
     if (IUPAC_AMBIGUOUS.includes(c)) continue;
     tot++;
     if ("ACGTUN".includes(c)) nt++;
     if (c === "U") u++; if (c === "T") t++;
   }
-  if (tot === 0) return { isProtein: true, ntType: "dna" };
+  if (tot === 0 || proteinOnly / letters >= 0.02) return { isProtein: true, ntType: "dna" };
   if (nt / tot >= 0.85) return { isProtein: false, ntType: u > t ? "rna" : "dna" };
   return { isProtein: true, ntType: "dna" };
 }

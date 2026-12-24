@@ -429,16 +429,18 @@ function viridis(t){ if(Number.isNaN(t)) return "#cccccc"; t=clamp(t,0,1)*(VIRID
    ALPHABET DESCRIPTOR — one engine, two modes
    ══════════════════════════════════════════════════════════════════════════ */
 function detectAlphabet(seqs){
-  let nt=0,tot=0,u=0,t=0;
+  let nt=0,tot=0,u=0,t=0,letters=0,proteinOnly=0;
   for(const s of seqs) for(const c of s.seq){
     if(isGap(c)) continue;
     const C=c.toUpperCase();
+    letters++;
+    if("EFILPQZJO".includes(C)) proteinOnly++;   // these mean nothing in the nucleotide code
     if("RYSWKMBDHV".includes(C)) continue;   // IUPAC codes are amino-acid letters too: evidence for neither
     tot++;
     if("ACGTUN".includes(C)) nt++;
     if(C==="U") u++; if(C==="T") t++;
   }
-  if(tot===0) return "protein";
+  if(tot===0 || proteinOnly/letters>=0.02) return "protein";   // SOUL.md §7.2, rule A
   if(nt/tot >= 0.85) return (u>t) ? "rna" : "dna";
   return "protein";
 }
