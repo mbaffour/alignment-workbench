@@ -75,6 +75,11 @@ describe("reading files (ALI-R1-06, ALI-R1-19)", () => {
     }
   });
 
+  it("scores a short peptide against twenty residues, not four bases (ALI-V1-03)", () => {
+    load(">a\nARTKQTARKSTGG\n>b\nARTKQTARMSTGG"); // K and M once each: 1 bit of entropy, by hand
+    expect(ev("S.ana.conservation[8]")).toBeCloseTo((Math.log2(20) - 1) / Math.log2(20), 6); // 0.769; as DNA it was 0.5
+  });
+
   it("gives lowercase input the values of uppercase", () => {
     const charges = (seq: string) => { load(`>a\n${seq}\n>b\n${seq}`); change("#cOverlay", "charge"); return Array.from(ev("S.overlayVals[0]")); };
     const upper = charges("MKDEKRHL");

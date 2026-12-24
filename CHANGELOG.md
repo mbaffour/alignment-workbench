@@ -2,6 +2,32 @@
 
 All notable changes to alignment-workbench are documented here.
 
+## [0.2.2] — 2026-12-24 (improvement loop, round 3, branch `claude/loop-2026-12`)
+
+### Numbers change
+
+- Numbers change: **`* : .` conservation symbols on DNA and RNA, `msa-lite.html`** (screen, figure and `.aln` export).
+  Only `*`, the same base in every sequence, is used now. `:` and `.` stand for groups of amino acids, and were given to
+  bases that share a letter with one. Example: `ATGCAGTTACGA`, `TTGCGGTTACGA`, `ATGCAGTTACGA` had `:***.*******`, which called A
+  and T "strongly similar"; it is now ` *** *******`. Clustal 2.1's own output for DNA does the same (Biopython's example
+  file `opuntia.aln`, whose first block, with an A/T and an A/G column, is now reproduced). The legend key and the
+  README follow. Proteins are unchanged. (ALI-V2-02)
+- Numbers change: **short peptides taken for DNA, both versions.** E, F, I, L, P, Q, Z, J and O mean nothing in the
+  nucleotide code, so 2 % of them now settles the type as protein, as SOUL.md §7.2 (rule A) says. Example: histone H3
+  residues 1 to 13, `ARTKQTARKSTGG` beside `ARTKQTARMSTGG`, was DNA and is protein; in `msa-lite.html` the conservation of
+  the K/M column goes from 0.5 to 0.769. `msa-lite.html` had read these as protein until 0.2.0. A peptide with none of those nine letters
+  can still be taken for DNA: of random single peptides, 1.3 % at 10 residues (2.0 % in 0.2.1) and 0.03 % at 20 (0.23 %).
+  The status line names the type, and the selector corrects it. (ALI-V1-03)
+
+### Fixed
+
+- Text copied from a large alignment in `/app` could have its rows out of order if the figure was scrolled before it was fully drawn,
+  since 0.2.1. Rows now go into the page in reading order. (ALI-V2-03)
+- A Phylip file that adds up both ways and has lines of uneven length is refused. One in 600 000 random files, with
+  each record wrapped at its own width, was read as wrong sequences, with a warning. (ALI-V2-01)
+- For sequences that are not aligned, the legend key no longer gives a colour range for the conservation and identity
+  schemes, which colour nothing there; it says the residues are not coloured. Both versions. (ALI-V1-05)
+
 ## [0.2.1] — 2026-12-24 (improvement loop, round 2, branch `claude/loop-2026-12`)
 
 ### Numbers change
@@ -17,7 +43,8 @@ All notable changes to alignment-workbench are documented here.
 - **Phylip files could load as wrong sequences without a warning, both versions.** When names fill all ten columns with
   letters ("Arabidopsi"), a sequential file can also add up as an interleaved one, with names read as residues, and the
   reverse. Both readings are now worked out. If they differ, the file is read the way its line breaks, indentation and
-  blank lines show, with a warning; if those fit both, it is refused and nothing is loaded. (ALI-V1-01)
+  blank lines show, with a warning; if those fit both, it is refused and nothing is loaded. That includes a few interleaved files with ten-letter names that 0.2.0
+  read correctly: about 1 in 1 400 of the random files tested. (ALI-V1-01)
 
 ### Changed
 
@@ -56,7 +83,7 @@ All notable changes to alignment-workbench are documented here.
   charge, 0 % GC and no ORFs; digits and spaces in numbered FASTA became residues and gaps; rows longer than the
   first were cut to its length. A row that is not part of the AlphaFold model's sequence was mapped with offset 0:
   residue 5 of a tagged construct was painted on model residue 5 instead of 3. Such a model is now refused.
-  IUPAC-rich DNA is no longer taken for protein. (ALI-R1-05, 12, 19)
+  IUPAC-rich DNA is no longer taken for protein, but some short peptides were taken for DNA (mostly corrected in 0.2.2). (ALI-R1-05, 12, 19)
 - Numbers change: **identity, conservation and consensus are not reported for unaligned sequences, both versions.**
   The globins showed 17.9 % mean identity before Align and 35.3 % after; now nothing is shown before. (ALI-R1-12)
 
