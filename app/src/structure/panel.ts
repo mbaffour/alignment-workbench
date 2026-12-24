@@ -24,7 +24,7 @@ import {
   superposePairs, applyTransform, tmScoreBothWays, interpretTmScore,
   caCoordinates, transformPdb, type Vec3,
 } from "./kabsch";
-import { viridis, diverging } from "../render/svg";
+import { viridis, diverging } from "../render/colors";
 
 /** Residues below this model confidence are left out of the fit — disordered tails are floppy. */
 export const PLDDT_CUTOFF = 70;
@@ -76,6 +76,17 @@ export const THREE_DMOL_CITATION =
   "3Dmol.js 2.4.2 (N. Rego & D. Koes, Bioinformatics 2015) — bundled, BSD-3-Clause";
 
 /**
+ * A structure arrived after the alignment it was asked for had been replaced. Thrown
+ * instead of showing it: the panel would label the old sequence's model with a new name.
+ */
+export class SupersededError extends Error {
+  constructor() {
+    super("The alignment changed while the structure was loading, so that structure was discarded. Ask for it again.");
+    this.name = "SupersededError";
+  }
+}
+
+/**
  * The panel owns the viewer, the loaded structures and the comparison result.
  * It deliberately keeps no reference to the app's UI — callers pass in what it needs
  * and read state back, so this module stays testable and replaceable.
@@ -89,7 +100,16 @@ export class StructurePanel {
   /** Asked before any sequence is POSTed to ESMFold (AW-9). */
   consent: ConsentFn | undefined;
 
+  /** Counts requests and clears; a request that is no longer the latest must not draw. */
+  private epoch = 0;
+
   constructor(private container: HTMLElement) {}
+
+  /** Start a request. The returned check throws once something newer has replaced it. */
+  private begin(): () => void {
+    const mine = ++this.epoch;
+    return () => { if (mine !== this.epoch) throw new SupersededError(); };
+  }
 
   /** Fetch or predict a structure for one alignment row and display it alone. */
   async show(
@@ -100,8 +120,11 @@ export class StructurePanel {
     map: CoordMap,
     onProgress?: (m: string) => void
   ): Promise<LoadedStructure> {
+    const check = this.begin();
     const $3Dmol = await load3Dmol();
-    const res = await foldSequence(id, ungappedSeq, onProgress, this.consent);
+    check();
+    const res = await foldSequence(id, ungappedSeq, (m) => { check(); onProgress?.(m); }, this.askWhileCurrent(check));
+    check();
     const st: LoadedStructure = {
       ...res,
       row,
@@ -120,6 +143,18 @@ export class StructurePanel {
     return st;
   }
 
+  /** Never let a request that has been replaced go on to send a sequence. */
+  private askWhileCurrent(check: () => void): ConsentFn | undefined {
+    const ask = this.consent;
+    if (!ask) return undefined;
+    return async (req) => {
+      check();
+      const ok = await ask(req);
+      check();
+      return ok;
+    };
+  }
+
   /**
    * Superpose a second structure onto the first USING SHARED ALIGNMENT COLUMNS.
    *
@@ -135,14 +170,20 @@ export class StructurePanel {
     onProgress?: (m: string) => void
   ): Promise<ComparisonResult> {
     if (rowA === rowB) throw new Error("Pick two different sequences to compare.");
+    const check = this.begin();
+    const consent = this.askWhileCurrent(check);
+    const progress = (m: string) => { check(); onProgress?.(m); };
     const $3Dmol = await load3Dmol();
+    check();
 
     let ref = this.primary;
     if (!ref || ref.row !== rowA) {
-      const r = await foldSequence(idA, seqA, (m) => onProgress?.(`Reference: ${m}`), this.consent);
+      const r = await foldSequence(idA, seqA, (m) => progress(`Reference: ${m}`), consent);
+      check();
       ref = { ...r, row: rowA, offset: requireModelOffset(r, seqA, idA) };
     }
-    const r2 = await foldSequence(idB, seqB, (m) => onProgress?.(`Comparison: ${m}`), this.consent);
+    const r2 = await foldSequence(idB, seqB, (m) => progress(`Comparison: ${m}`), consent);
+    check();
     const mob: LoadedStructure = { ...r2, row: rowB, offset: requireModelOffset(r2, seqB, idB) };
 
     onProgress?.("Superposing on shared alignment columns…");
@@ -257,6 +298,7 @@ export class StructurePanel {
   }
 
   clear(): void {
+    this.epoch++; // anything still loading belongs to the previous alignment
     this.primary = null;
     this.secondary = null;
     this.comparison = null;
