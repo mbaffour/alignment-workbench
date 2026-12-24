@@ -22,12 +22,24 @@ export const AA_NAMES: Record<string, [string, string]> = {
 /* ── charge: Henderson–Hasselbalch ────────────────────────────────────────── */
 export interface PkaSet {
   nterm: number; cterm: number;
+  /** N-terminal pKa by first residue, where the set defines one; `nterm` otherwise */
+  ntermBy?: Record<string, number>;
+  /** C-terminal carboxyl pKa by last residue, where the set defines one; `cterm` otherwise */
+  ctermBy?: Record<string, number>;
   D: number; E: number; H: number; C: number; Y: number; K: number; R: number;
 }
-/** Three published pKa sets. They disagree, which is exactly why the active one is named in the UI. */
+/**
+ * Three published pKa sets. They disagree, which is exactly why the active one is named in the UI.
+ *
+ * Bjellqvist's terminal values depend on the terminal residue. The table is the one in
+ * Biopython's Bio.SeqUtils.IsoelectricPoint (Bjellqvist et al. 1993, 1994), so pI and net
+ * charge agree with Biopython.
+ */
 export const PKA_SETS: Record<string, PkaSet> = {
   EMBOSS:     { nterm: 8.6,  cterm: 3.6,  D: 3.9,  E: 4.1,  H: 6.5,  C: 8.5, Y: 10.1,  K: 10.8,  R: 12.5 },
-  Bjellqvist: { nterm: 9.6,  cterm: 3.55, D: 4.05, E: 4.45, H: 5.98, C: 9.0, Y: 10.0,  K: 10.0,  R: 12.0 },
+  Bjellqvist: { nterm: 7.5,  cterm: 3.55, D: 4.05, E: 4.45, H: 5.98, C: 9.0, Y: 10.0,  K: 10.0,  R: 12.0,
+                ntermBy: { A: 7.59, M: 7.0, S: 6.93, P: 8.36, T: 6.82, V: 7.44, E: 7.7 },
+                ctermBy: { D: 4.55, E: 4.75 } },
   Lehninger:  { nterm: 9.69, cterm: 2.34, D: 3.65, E: 4.25, H: 6.0,  C: 8.3, Y: 10.07, K: 10.53, R: 12.48 },
 };
 const ACIDIC = new Set(["D", "E", "C", "Y"]); // plus the C-terminus
@@ -48,7 +60,9 @@ export function residueCharge(residue: string, pH: number, set: PkaSet): number 
  * missing data rather than a chain end.
  */
 export function netCharge(seq: string, pH: number, set: PkaSet): number {
-  let q = 1 / (1 + Math.pow(10, pH - set.nterm)) - 1 / (1 + Math.pow(10, set.cterm - pH));
+  const nterm = set.ntermBy?.[seq[0]?.toUpperCase()] ?? set.nterm;
+  const cterm = set.ctermBy?.[seq[seq.length - 1]?.toUpperCase()] ?? set.cterm;
+  let q = 1 / (1 + Math.pow(10, pH - nterm)) - 1 / (1 + Math.pow(10, cterm - pH));
   for (const ch of seq) q += residueCharge(ch.toUpperCase(), pH, set);
   return q;
 }
@@ -137,7 +151,7 @@ export function windowedScale(seq: string, table: Record<string, number>, window
       const v = table[seq[j].toUpperCase()];
       if (v != null) { sum += v; k++; }
     }
-    out[i] = k ? sum / k : 0;
+    out[i] = k ? sum / k : NaN; // no residue with a value here: blank, not 0
   }
   return out;
 }
@@ -196,7 +210,7 @@ export function gcContent(seq: string, window: number): Float64Array {
       const w = gcWeight(seq[j]);
       if (w != null) { gc += w; k++; }
     }
-    out[i] = k ? gc / k : 0;
+    out[i] = k ? gc / k : NaN;
   }
   return out;
 }
