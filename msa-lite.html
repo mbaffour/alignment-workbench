@@ -142,6 +142,7 @@ table.dt{width:100%;border-collapse:collapse;font-size:12px}
 table.dt th,table.dt td{text-align:left;padding:3px 6px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
 table.dt th{color:var(--muted);font-weight:600}
 .swatch{width:14px;height:14px;border-radius:3px;border:1px solid var(--line);display:inline-block;vertical-align:-2px}
+@media (max-width:900px){ #sview{height:min(360px,30vh)} #sinfo{max-height:20vh;overflow:auto} }
 /* Phone: the page scrolls, settings are folded away, and the 3D panel is a sheet that scrolls. */
 @media (max-width:640px){
   html,body{height:auto;min-height:100%}
@@ -155,6 +156,7 @@ table.dt th{color:var(--muted);font-weight:600}
   #status{position:sticky;bottom:0}
   #struct.on{position:fixed;left:0;right:0;bottom:0;z-index:50;max-height:78vh;overflow:auto;box-shadow:var(--shadow)}
   #sview,#struct.tall #sview{height:38vh;flex:none}
+  #sinfo{max-height:none}
 }
 </style>
 

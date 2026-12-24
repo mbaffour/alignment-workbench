@@ -149,7 +149,7 @@ and point Pages at the branch.
 | Human and horse α-globin, lite aligner | 88.0 % identity | known orthologue pair |
 | Human α- and β-globin, lite aligner | 46.4 % identity | (biomsa in `/app` gives 43.6 % on the same data: the aligners differ) |
 | Histidine at pH 7.4, EMBOSS set | +0.112 | `1/(1+10^(7.4−6.5))` |
-| pI and net charge, Bjellqvist set, 10 sequences | within 0.01 | Biopython 1.85, `Bio.SeqUtils.IsoelectricPoint` |
+| pI (above 4.05, where Biopython's search starts) and net charge, Bjellqvist set, 11 sequences | within 0.01 | Biopython 1.85, `Bio.SeqUtils.IsoelectricPoint` |
 | JSD of invariant and two-residue protein columns | six decimals | the published formula and BLOSUM62 background |
 | JSD of an invariant nucleotide column | 0.5488 for every base | worked by hand |
 | Superposition | recovers a known rotation to below 1e-6 Å | constructed input |

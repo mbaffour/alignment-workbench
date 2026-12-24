@@ -1939,8 +1939,8 @@ Net charge of a sequence:
 
 | Group | Type | **EMBOSS** (default) | **Bjellqvist / Expasy** | **Lehninger** |
 |---|---|---|---|---|
-| N-terminus | basic | **8.6** | 7.5 † | 9.69 |
-| C-terminus | acidic | **3.6** | 3.55 † | 2.34 |
+| N-terminus | basic | **8.6** | 7.5 † | 8.6 ‡ |
+| C-terminus | acidic | **3.6** | 3.55 † | 3.6 ‡ |
 | D — Asp | acidic | **3.9** | 4.05 | 3.65 |
 | E — Glu | acidic | **4.1** | 4.45 | 4.25 |
 | H — His | basic | **6.5** | 5.98 | 6.0 |
@@ -1949,7 +1949,9 @@ Net charge of a sequence:
 | K — Lys | basic | **10.8** | 10.0 | 10.53 |
 | R — Arg | basic | **12.5** | 12.0 | 12.48 |
 
-† Bjellqvist's terminal values **depend on the terminal residue**. N-terminal: A 7.59, M 7.0, S 6.93, P 8.36, T 6.82, V 7.44, E 7.7, any other 7.5. C-terminal carboxyl: D 4.55, E 4.75, any other 3.55. This is the table in Biopython's `Bio.SeqUtils.IsoelectricPoint`, and pI must agree with it to 0.01. (Amended December 2026: this said the EMBOSS termini should be used with the Bjellqvist side chains, and the code used 9.6, which put human myoglobin at 7.71 instead of 7.14.)
+† Bjellqvist's terminal values **depend on the terminal residue**. N-terminal: A 7.59, M 7.0, S 6.93, P 8.36, T 6.82, V 7.44, E 7.7, any other 7.5. C-terminal carboxyl: D 4.55, E 4.75, any other 3.55. This is the table in Biopython's `Bio.SeqUtils.IsoelectricPoint`, and pI must agree with it to 0.01 (above 4.05, where its search starts). (Amended December 2026: this said the EMBOSS termini should be used with the Bjellqvist side chains, and the code used 9.6, which put human myoglobin at 7.71 instead of 7.14.)
+
+‡ Lehninger: we apply the EMBOSS terminal values. **Open, December 2026:** the code does not; it uses 9.69 and 2.34 for this set. Neither has been checked against the textbook.
 
 All other residues (A F G I L M N P Q S T V W) have `q = 0` at every pH. Store the table as a 26-entry `Float32Array` indexed by `charCodeAt(0) - 65`, with `NaN` for non-residue codes.
 

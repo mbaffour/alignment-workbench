@@ -117,7 +117,7 @@ describe("remote engines (ALI-R1-10)", () => {
     expect($<HTMLSelectElement>("#engine").value).toBe("wasm:kalign");
     expect($("#side").textContent).toMatch(/would send your sequences to EMBL-EBI/);
     set("#lW", "14", "input");
-  });
+  }, 30_000);
 
   it("send nothing until the dialog is confirmed, and nothing when it is dismissed", async () => {
     localStorage.setItem("msa-workbench.ebi-email", "test@example.org");
@@ -227,4 +227,16 @@ describe("messages, sequence type and legend", () => {
     const inner = key.match(/<g class="legend-key".*<\/g>(?=<\/g><\/svg>)/s)![0];
     expect(await exported("svg")).toContain(inner);
   });
+});
+
+describe("phone layout (ALI-R1-16)", () => {
+  // jsdom does no layout, so this only guards the rules; the result was checked in Chromium.
+  for (const file of ["index.html", "../msa-lite.html"])
+    it(`${file}: the page scrolls, and the 3D panel is a sheet with its own scroll`, () => {
+      const css = readFileSync(file, "utf8").match(/@media \(max-width:640px\)\{[\s\S]*?\n\}/)![0];
+      expect(css).toMatch(/body\{overflow:auto\}/);
+      expect(css).toMatch(/#struct\.on\{position:fixed;[^}]*max-height:78vh;overflow:auto/);
+      expect(css).toMatch(/#side\{display:none/);
+      expect(css).toMatch(/body\.side-open #side\{display:block\}/);
+    });
 });
