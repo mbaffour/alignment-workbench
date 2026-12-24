@@ -12,7 +12,7 @@
 
   The optional 3D structure panel lazy-loads 3Dmol.js from a CDN and fetches models from
   AlphaFold DB / ESMFold. That is the only part that touches the network, it is opt-in,
-  and the rest of the app works without it.
+  it asks before a sequence is sent, and the rest of the app works without it.
 
   See SOUL.md for the full specification this implements.
 -->
@@ -66,10 +66,6 @@ button{transition:border-color .12s,background .12s,filter .12s}
   #side{padding:8px 9px 40px}
   .sgrp select{max-width:150px}
 }
-@media (max-width:640px){
-  #main{grid-template-columns:1fr;grid-template-rows:auto 1fr}
-  #side{max-height:38vh;border-right:0;border-bottom:1px solid var(--line)}
-}
 #side{border-right:1px solid var(--line);overflow-y:auto;padding:10px 12px 40px;background:var(--panel)}
 #stage{display:flex;flex-direction:column;min-width:0;min-height:0}
 #viewport{flex:1;overflow:auto;min-height:0;position:relative}
@@ -91,16 +87,21 @@ button{transition:border-color .12s,background .12s,filter .12s}
 .stat{display:flex;justify-content:space-between;gap:8px;font-size:12px;padding:2px 0;border-bottom:1px dotted var(--line)}
 .stat b{font-weight:600;font-variant-numeric:tabular-nums}
 #status{font-size:12px;color:var(--muted);padding:5px 12px;border-top:1px solid var(--line);
-        background:var(--panel);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+        background:var(--panel);max-height:25vh;overflow:auto;overflow-wrap:anywhere;flex:none}
+#warn{display:flex;gap:10px;align-items:flex-start;padding:7px 12px;border-bottom:1px solid var(--line);
+      border-left:3px solid var(--warn);background:var(--panel);font-size:12.5px;max-height:30vh;overflow:auto;flex:none}
+#warn[hidden]{display:none}
+#warn p{margin:0;flex:1;overflow-wrap:anywhere}
+.err{color:var(--danger)}
+#bSide{display:none}
 #status.err{color:var(--danger)} #status.ok{color:var(--ok)}
 #tip{position:fixed;z-index:60;pointer-events:none;background:var(--bg);border:1px solid var(--line);
      border-radius:8px;box-shadow:var(--shadow);padding:8px 10px;font-size:12px;max-width:330px;display:none}
 #tip b{font-weight:600}
 #tip .k{color:var(--muted);display:inline-block;min-width:92px}
-.modal{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:80;display:none;align-items:center;justify-content:center;padding:20px}
-.modal.on{display:flex}
-.modal .box{background:var(--bg);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);
-            width:min(720px,100%);max-height:88vh;overflow:auto;padding:16px 18px}
+dialog.modal{background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);
+            width:min(720px,calc(100% - 24px));max-height:88vh;overflow:auto;padding:16px 18px}
+dialog.modal::backdrop{background:rgba(0,0,0,.45)}
 .modal h2{margin:0 0 10px;font-size:16px}
 .legend{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:11px;color:var(--muted);margin-top:6px}
 .legend i{width:11px;height:11px;border-radius:2px;display:inline-block;vertical-align:-1px;margin-right:3px}
@@ -141,6 +142,20 @@ table.dt{width:100%;border-collapse:collapse;font-size:12px}
 table.dt th,table.dt td{text-align:left;padding:3px 6px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
 table.dt th{color:var(--muted);font-weight:600}
 .swatch{width:14px;height:14px;border-radius:3px;border:1px solid var(--line);display:inline-block;vertical-align:-2px}
+/* Phone: the page scrolls, settings are folded away, and the 3D panel is a sheet that scrolls. */
+@media (max-width:640px){
+  html,body{height:auto;min-height:100%}
+  body{overflow:auto}
+  #app,#main,#stage{display:block;height:auto}
+  #bar .sep,#bar .spacer{display:none}
+  #bSide{display:inline-block}
+  #side{display:none;border-right:0;border-bottom:1px solid var(--line);padding-bottom:10px}
+  body.side-open #side{display:block}
+  #viewport{min-height:60vh}
+  #status{position:sticky;bottom:0}
+  #struct.on{position:fixed;left:0;right:0;bottom:0;z-index:50;max-height:78vh;overflow:auto;box-shadow:var(--shadow)}
+  #sview,#struct.tall #sview{height:38vh;flex:none}
+}
 </style>
 
 <div id="app">
@@ -149,22 +164,24 @@ table.dt th{color:var(--muted);font-weight:600}
     <button id="bLoad">Load data…</button>
     <button id="bExample">Example</button>
     <span class="sep"></span>
-    <select id="engine" title="Alignment engine">
+    <select id="engine" title="Alignment engine" aria-label="Alignment engine">
       <option value="progressive">Progressive (built-in)</option>
       <option value="asis">Use as-is (pre-aligned)</option>
     </select>
     <button id="bAlign" class="primary">Align</button>
     <span class="pill" id="pAlpha">no data</span>
     <div class="spacer"></div>
+    <button id="bSide" aria-expanded="false" aria-controls="side">Settings</button>
     <button id="bStruct">3D structure</button>
     <button id="bExport">Export…</button>
     <span class="sep"></span>
-    <button id="bTheme" title="Switch between light and dark">◐</button>
+    <button id="bTheme" title="Switch between light and dark" aria-label="Switch between light and dark">◐</button>
   </div>
 
   <div id="main">
     <div id="side"></div>
     <div id="stage">
+      <div id="warn" role="alert" hidden><p></p><button id="bWarnClose">Dismiss</button></div>
       <div id="viewport"><svg id="msa" xmlns="http://www.w3.org/2000/svg"></svg></div>
       <div id="struct">
         <div class="sbar">
@@ -205,31 +222,34 @@ table.dt th{color:var(--muted);font-weight:600}
         <div id="sview"></div>
         <div id="sinfo"></div>
       </div>
-      <div id="status">Ready. Load sequences to begin — paste FASTA, drop a file, or click Example.</div>
+      <div id="status" role="status" aria-live="polite">Ready. Load sequences to begin — paste FASTA, drop a file, or click Example.</div>
     </div>
   </div>
 </div>
 
 <div id="tip"></div>
 
-<div class="modal" id="mLoad"><div class="box">
-  <h2>Load sequences</h2>
-  <p class="note">Paste FASTA or Clustal, choose a file, or drag a file anywhere onto the window.
-     Protein, DNA and RNA are all supported and detected automatically.</p>
-  <textarea id="taSeq" rows="12" placeholder="&gt;seq1&#10;MKTAYIAKQRQISFVKSHFSRQ...&#10;&gt;seq2&#10;MKTAYIAKQRQISFVKSHFSRQ..."></textarea>
+<dialog class="modal" id="mLoad" aria-labelledby="mLoadT">
+  <h2 id="mLoadT">Load sequences</h2>
+  <p class="note">Paste FASTA, Clustal or Phylip, or a project saved here; choose a file, or drag a file anywhere onto the window.
+     Protein, DNA and RNA are detected automatically; correct it in the sidebar if it is wrong.</p>
+  <textarea id="taSeq" rows="12" aria-label="Sequences" placeholder="&gt;seq1&#10;MKTAYIAKQRQISFVKSHFSRQ...&#10;&gt;seq2&#10;MKTAYIAKQRQISFVKSHFSRQ..."></textarea>
+  <p class="note err" id="loadMsg" role="alert"></p>
   <div class="row" style="margin-top:10px">
-    <input type="file" id="fSeq" accept=".fa,.fasta,.faa,.fna,.afa,.aln,.txt,.clustal,.seq">
+    <input type="file" id="fSeq" aria-label="Sequence file" accept=".fa,.fasta,.faa,.fna,.afa,.aln,.txt,.clustal,.phy,.phylip,.seq,.json">
     <div class="spacer"></div>
     <button id="bLoadCancel">Cancel</button>
     <button id="bLoadGo" class="primary">Load</button>
   </div>
-</div></div>
+</dialog>
 
-<div class="modal" id="mExport"><div class="box">
-  <h2>Export</h2>
+<dialog class="modal" id="mExport" aria-labelledby="mExportT">
+  <h2 id="mExportT">Export</h2>
   <div class="row" style="gap:8px;flex-wrap:wrap">
     <button data-x="svg">Figure — SVG (vector, editable)</button>
     <button data-x="png">Figure — PNG (high-DPI)</button>
+    <button data-x="keysvg">Legend key — SVG</button>
+    <button data-x="keypng">Legend key — PNG</button>
     <button data-x="fasta">Alignment — FASTA</button>
     <button data-x="clustal">Alignment — Clustal</button>
     <button data-x="phylip">Alignment — Phylip</button>
@@ -238,17 +258,30 @@ table.dt th{color:var(--muted);font-weight:600}
     <button data-x="gff">Annotations — GFF3</button>
     <button data-x="proj">Project — JSON</button>
   </div>
+  <p class="note">Figures are drawn with the settings on screen, always on a white background and without the selection.</p>
+  <p class="note" id="exportMsg" role="status"></p>
   <hr>
-  <label>PNG resolution</label>
+  <label for="pngDpi">PNG resolution</label>
   <div class="row"><select id="pngDpi">
     <option value="96">96 dpi (screen)</option>
     <option value="300" selected>300 dpi (print)</option>
     <option value="600">600 dpi (high)</option></select>
     <span class="note" id="pngNote"></span></div>
   <hr>
-  <div class="row"><input type="file" id="fProj" accept=".json"><span class="note">Load a saved project</span>
+  <div class="row"><input type="file" id="fProj" accept=".json" aria-label="Load a saved project"><span class="note">Load a saved project</span>
     <div class="spacer"></div><button id="bExportClose">Close</button></div>
-</div></div>
+</dialog>
+
+<dialog class="modal" id="mConsent" aria-labelledby="mConsentT">
+  <h2 id="mConsentT">Send sequences to an outside service?</h2>
+  <div id="consentBody"></div>
+  <div class="row" style="margin-top:10px">
+    <label class="chk"><input type="checkbox" id="consentRemember"> Don't ask again this session</label>
+    <div class="spacer"></div>
+    <button id="bConsentNo">Cancel</button>
+    <button id="bConsentYes" class="primary">Send it</button>
+  </div>
+</dialog>
 
 <script>
 "use strict";
@@ -296,7 +329,9 @@ const POLAR = {D:13.0,E:12.3,N:11.6,K:11.3,Q:10.5,R:10.5,H:10.4,S:9.2,G:9.0,T:8.
 /* pKa sets for the Henderson–Hasselbalch charge engine */
 const PKA = {
   EMBOSS:     {nterm:8.6,cterm:3.6,D:3.9, E:4.1, H:6.5, C:8.5, Y:10.1, K:10.8, R:12.5},
-  Bjellqvist: {nterm:9.6,cterm:3.55,D:4.05,E:4.45,H:5.98,C:9.0, Y:10.0, K:10.0, R:12.0},
+  // terminal values depend on the terminal residue: the table in Biopython's IsoelectricPoint
+  Bjellqvist: {nterm:7.5,cterm:3.55,D:4.05,E:4.45,H:5.98,C:9.0, Y:10.0, K:10.0, R:12.0,
+               ntermBy:{A:7.59,M:7.0,S:6.93,P:8.36,T:6.82,V:7.44,E:7.7}, ctermBy:{D:4.55,E:4.75}},
   Lehninger:  {nterm:9.69,cterm:2.34,D:3.65,E:4.25,H:6.0, C:8.3, Y:10.07,K:10.53,R:12.48}
 };
 const ACIDIC = new Set(["D","E","C","Y"]);   // plus C-terminus
@@ -384,7 +419,7 @@ function diverging(t){ // t in [-1,1] : blue → white → red (RdBu reversed, C
 }
 const VIRIDIS=[[68,1,84],[72,40,120],[62,74,137],[49,104,142],[38,130,142],[31,158,137],
                [53,183,121],[109,205,89],[180,222,44],[253,231,37]];
-function viridis(t){ t=clamp(t,0,1)*(VIRIDIS.length-1); const i=Math.floor(t),f=t-i;
+function viridis(t){ if(Number.isNaN(t)) return "#cccccc"; t=clamp(t,0,1)*(VIRIDIS.length-1); const i=Math.floor(t),f=t-i;
   const a=VIRIDIS[i],b=VIRIDIS[Math.min(i+1,VIRIDIS.length-1)];
   return rgb(lerp(a[0],b[0],f),lerp(a[1],b[1],f),lerp(a[2],b[2],f)); }
 
@@ -395,7 +430,9 @@ function detectAlphabet(seqs){
   let nt=0,tot=0,u=0,t=0;
   for(const s of seqs) for(const c of s.seq){
     if(isGap(c)) continue;
-    const C=c.toUpperCase(); tot++;
+    const C=c.toUpperCase();
+    if("RYSWKMBDHV".includes(C)) continue;   // IUPAC codes are amino-acid letters too: evidence for neither
+    tot++;
     if("ACGTUN".includes(C)) nt++;
     if(C==="U") u++; if(C==="T") t++;
   }
@@ -432,7 +469,7 @@ class CoordMap{
       for(let c=0,p=0;c<L;c++){
         const ch=r.seq[c];
         if(isGap(ch)) continue;
-        c2p[c]=p; p2c.push(c); bare.push(ch); p++;
+        c2p[c]=p; p2c.push(c); bare.push(ch.toUpperCase()); p++;   // every table below is keyed on capitals
       }
       this.colToPos.push(c2p);
       this.posToCol.push(Int32Array.from(p2c));
@@ -461,61 +498,96 @@ class CoordMap{
 /* ══════════════════════════════════════════════════════════════════════════
    PARSERS / WRITERS
    ══════════════════════════════════════════════════════════════════════════ */
+/* The same rules as app/src/io/fasta.ts: read what is understood, refuse the rest by name. */
+const SEQ_TOKEN=/^[A-Za-z.\-~*]+$/;
+const READS="This tool reads FASTA, aligned FASTA, Clustal and Phylip.";
+const NOT_READ=[[/^\{|^\[/,"a JSON file, but not a project saved by this tool"],[/^#\s*STOCKHOLM/i,"Stockholm"],[/^#NEXUS/i,"NEXUS"],
+  [/^LOCUS\s/,"GenBank"],[/^ID\s{3}/,"EMBL or UniProt flat file"],[/^(!!\w+|PileUp)/,"GCG/MSF"],[/^[^>\n][^\n]*\bMSF:\s*\d+/m,"GCG/MSF"],
+  [/^>(P1|F1|DL|DC|RL|RC|N1|N3|XX);/,"PIR/NBRF"],[/^@\S.*\n[A-Za-z.]+\s*\n\+/,"FASTQ"],[/^</,"XML or HTML"],
+  [/^(ATOM|HEADER|HETATM|data_)/,"a structure file"]];
+/** Returns {rows, warnings}; throws, naming the format, for anything it cannot read. */
 function parseAny(text){
-  const t=text.replace(/\r\n?/g,"\n").trim();
-  if(!t) return [];
-  if(t[0]===">") return parseFasta(t);
-  if(/^CLUSTAL|^MUSCLE|^MAFFT/i.test(t)) return parseClustal(t);
-  if(/^\s*\d+\s+\d+\s*$/m.test(t.split("\n")[0])) return parsePhylip(t);
-  if(t.includes(">")) return parseFasta(t.slice(t.indexOf(">")));
-  // bare sequences, one per line
-  return t.split("\n").filter(l=>l.trim()).map((l,i)=>({id:"seq"+(i+1),desc:"",seq:l.trim()}));
+  const t=text.replace(/^\uFEFF/,"").replace(/\r\n?/g,"\n").trim();
+  if(!t) return {rows:[],warnings:[]};
+  for(const [re,name] of NOT_READ) if(re.test(t)) throw new Error(`This looks like ${name}, which cannot be loaded here. ${READS}`);
+  let rows, warnings=[];
+  if(t[0]===">") ({rows,warnings}=parseFasta(t));
+  else if(/^(CLUSTAL|MUSCLE|MAFFT|KALIGN|T-COFFEE|PROBCONS)\b/i.test(t)) ({rows,warnings}=parseClustal(t));
+  else if(/^\d+\s+\d+\s*$/.test(t.split("\n",1)[0])) ({rows,warnings}=parsePhylip(t));
+  else if(t.search(/^>/m)>0){
+    ({rows,warnings}=parseFasta(t.slice(t.search(/^>/m))));
+    warnings.unshift('Text before the first ">" was left out.');
+  } else {
+    const bare=t.split("\n").map(l=>l.trim()).filter(Boolean), odd=bare.find(l=>!SEQ_TOKEN.test(l));
+    if(odd!==undefined) throw new Error(`The format was not recognised (at "${odd.slice(0,40)}"). ${READS} Nothing was loaded.`);
+    rows=bare.map((seq,i)=>({id:"seq"+(i+1),desc:"",seq}));
+  }
+  const twice=repeatedIds(rows);
+  if(twice.length) warnings.push(`Used more than once as a name: ${twice.slice(0,5).join(", ")}. Exports cannot tell those rows apart.`);
+  return {rows,warnings};
 }
+const repeatedIds=rows=>[...new Set(rows.map(r=>r.id).filter((id,i,all)=>all.indexOf(id)!==i))];
 function parseFasta(t){
-  const out=[]; let cur=null;
+  const out=[]; let cur=null, stripped=0;
   for(const line of t.split("\n")){
     if(line[0]===">"){
       if(cur) out.push(cur);
       const h=line.slice(1).trim(), sp=h.search(/\s/);
       cur={id: sp<0?h:h.slice(0,sp), desc: sp<0?"":h.slice(sp+1), seq:""};
-    } else if(cur) cur.seq += line.trim();
+    } else if(cur){
+      // digits and spaces of numbered FASTA are layout, not residues and gaps
+      const raw=line.trim(), kept=raw.replace(/[^A-Za-z.\-~*]/g,"");
+      stripped+=raw.length-kept.length; cur.seq+=kept;
+    }
   }
   if(cur) out.push(cur);
-  return out.filter(r=>r.seq.length);
+  return {rows:out.filter(r=>r.seq.length),
+          warnings:stripped?[`Ignored ${stripped} character${stripped===1?"":"s"} on sequence lines that are neither residues nor gaps.`]:[]};
 }
 function parseClustal(t){
-  const map=new Map(), order=[];
+  const map=new Map(), order=[]; let block=new Set(), skipped=0;
   for(const line of t.split("\n").slice(1)){
-    if(!line.trim() || /^[\s*:.]+$/.test(line)) continue;
-    const m=line.match(/^(\S+)\s+([A-Za-z\-.*]+)\s*\d*\s*$/);
-    if(!m) continue;
+    if(!line.trim() || /^[\s*:.]+$/.test(line)){ block=new Set(); continue; }
+    if(line[0]==="#") continue;
+    const m=line.match(/^(\S+)\s+([A-Za-z\-.~*]+)\s*\d*\s*$/);
+    if(!m){ skipped++; continue; }
+    if(block.has(m[1])) throw new Error(`This Clustal file has two rows named "${m[1]}" in the same block, so their pieces cannot be told apart. Rename one of them, or load the alignment as FASTA.`);
+    block.add(m[1]);
     if(!map.has(m[1])){ map.set(m[1],""); order.push(m[1]); }
     map.set(m[1], map.get(m[1])+m[2]);
   }
-  return order.map(id=>({id,desc:"",seq:map.get(id)}));
+  return {rows:order.map(id=>({id,desc:"",seq:map.get(id)})), warnings:skipped?[`${skipped} line(s) not in Clustal format were left out.`]:[]};
 }
+/** Sequential or interleaved, strict or relaxed names; accepted only if every row fits the header. */
 function parsePhylip(t){
-  const lines=t.split("\n"), hdr=lines[0].trim().split(/\s+/);
-  const n=+hdr[0]; const out=[];
-  for(let i=1;i<=n && i<lines.length;i++){
-    const l=lines[i]; const id=l.slice(0,10).trim(); const seq=l.slice(10).replace(/\s/g,"");
-    if(id) out.push({id,desc:"",seq});
+  const all=t.split("\n"), [n,L]=all[0].trim().split(/\s+/).map(Number), body=all.slice(1).filter(l=>l.trim());
+  const strip=s=>s.replace(/\s/g,"");
+  const strict=l=>[l.slice(0,10).trim(),strip(l.slice(10))];
+  const relaxed=l=>{ const m=l.trim().match(/^(\S+)\s*(.*)$/); return [m[1],strip(m[2])]; };
+  const sequential=split=>{
+    const rows=[]; let i=0;
+    while(rows.length<n&&i<body.length){ let [id,seq]=split(body[i++]); while(seq.length<L&&i<body.length) seq+=strip(body[i++]); rows.push({id,desc:"",seq}); }
+    return i===body.length?rows:null;
+  };
+  const interleaved=split=>{
+    if(body.length%n) return null;
+    const rows=body.slice(0,n).map(l=>{const [id,seq]=split(l);return {id,desc:"",seq};});
+    body.slice(n).forEach((l,i)=>rows[i%n].seq+=strip(l)); return rows;
+  };
+  for(const read of [interleaved,sequential]) for(const split of [strict,relaxed]){
+    const rows=n>0?read(split):null;
+    if(!rows||rows.length!==n||rows.some(r=>!r.id||r.seq.length!==L||!SEQ_TOKEN.test(r.seq))) continue;
+    return {rows,warnings:rows.slice(1).some(r=>r.seq.includes("."))
+      ?['This Phylip file contains ".", read here as a gap. Some programs use it for "same as the first sequence".']:[]};
   }
-  // interleaved continuation
-  let idx=0;
-  for(let i=n+1;i<lines.length;i++){
-    const l=lines[i].trim(); if(!l){idx=0;continue;}
-    if(out[idx]) out[idx].seq += l.replace(/\s/g,"");
-    idx=(idx+1)%n;
-  }
-  return out;
+  throw new Error(`This looks like a Phylip file for ${n} sequences of ${L} columns, but its rows do not add up to that. Nothing was loaded.`);
 }
 const wrap=(s,w=60)=>s.match(new RegExp(".{1,"+w+"}","g"))||[""];
 function toFasta(rows){ return rows.map(r=>">"+r.id+(r.desc?" "+r.desc:"")+"\n"+wrap(r.seq).join("\n")).join("\n")+"\n"; }
 function toClustal(rows){
   const w=60, L=rows.length?rows[0].seq.length:0;
   const nw=Math.max(16,...rows.map(r=>r.id.length+2));
-  let s="CLUSTAL W (1.81) multiple sequence alignment — MSA Workbench Lite\n\n";
+  let s=`CLUSTAL W (1.81) multiple sequence alignment, written by MSA Workbench Lite; alignment engine: ${engineText()}\n\n`;
   for(let i=0;i<L;i+=w){
     for(const r of rows) s+=r.id.padEnd(nw)+r.seq.slice(i,i+w)+"\n";
     s+=" ".repeat(nw)+conservationSymbols(rows,i,Math.min(i+w,L))+"\n\n";
@@ -606,13 +678,20 @@ function profileOf(rows){
   }
   return {rows,cols,L,n};
 }
-function colPairScore(a,b,isProt){
-  const na=a.n-a.gaps, nb=b.n-b.gaps;
-  if(!na||!nb) return 0;
-  let s=0;
-  for(const x in a.counts){ const fx=a.counts[x]/na;
-    for(const y in b.counts) s += fx*(b.counts[y]/nb)*subScore(x,y,isProt); }
-  return s;
+/**
+ * Score of every residue of block A against every column of block B, worked out once.
+ * Scoring each pair of columns from its two count tables inside the DP did the same sums
+ * again for every cell and took ten times as long.
+ */
+function columnScores(pa,pb,isProt){
+  const syms=[...new Set(pa.cols.flatMap(c=>Object.keys(c.counts)))], K=syms.length;
+  const index=Object.fromEntries(syms.map((s,i)=>[s,i])), table=new Float64Array(pb.L*K);
+  pb.cols.forEach((c,j)=>{
+    const nb=c.n-c.gaps; if(!nb) return;
+    syms.forEach((x,i)=>{ let s=0; for(const y in c.counts) s+=(c.counts[y]/nb)*subScore(x,y,isProt); table[j*K+i]=s; });
+  });
+  const mix=pa.cols.map(c=>{ const na=c.n-c.gaps; return Object.keys(c.counts).map(x=>[index[x],c.counts[x]/na]); });
+  return {table,mix,K};
 }
 
 const MAX_DP_CELLS = 30e6; // guard: ~30M cells ≈ 360 MB of Float32 — refuse beyond this
@@ -624,6 +703,7 @@ function alignProfiles(pa,pb,isProt,gapOpen,gapExt){
     `Alignment too large for the built-in engine (${n}×${m} columns). `+
     `Use shorter sequences, or pre-align elsewhere and load with "Use as-is".`);
   const W=m+1, NEG=-1e9;
+  const {table,mix,K}=columnScores(pa,pb,isProt);
   const M=new Float32Array((n+1)*W), X=new Float32Array((n+1)*W), Y=new Float32Array((n+1)*W);
   const tM=new Uint8Array((n+1)*W), tX=new Uint8Array((n+1)*W), tY=new Uint8Array((n+1)*W);
   M[0]=0; X[0]=Y[0]=NEG;
@@ -631,8 +711,9 @@ function alignProfiles(pa,pb,isProt,gapOpen,gapExt){
   for(let i=1;i<=n;i++){
     const o=i*W, p=(i-1)*W;
     M[o]=NEG; Y[o]=NEG; X[o]= -gapOpen-(i-1)*gapExt; tX[o]=1;
+    const col=mix[i-1];
     for(let j=1;j<=m;j++){
-      const s=colPairScore(pa.cols[i-1],pb.cols[j-1],isProt);
+      let s=0; for(let z=0;z<col.length;z++) s+=col[z][1]*table[(j-1)*K+col[z][0]];
       // M
       let bm=M[p+j-1], bs=0;
       if(X[p+j-1]>bm){bm=X[p+j-1];bs=1;}
@@ -711,6 +792,7 @@ function analyse(rows, alpha, opt){
   const occupancy = new Float32Array(L);
   const consensus = new Array(L);
   const consFrac = new Float32Array(L);
+  const consShare = new Float32Array(L);   // consensus residue / ALL sequences: shades the row
   const infoContent = new Float32Array(L);
   const logo = new Array(L);
 
@@ -737,9 +819,12 @@ function analyse(rows, alpha, opt){
 
     // consensus = most frequent residue (IUPAC-degenerate option for nucleotides)
     let bestS="-",bestN=0;
-    for(const s in counts) if(counts[s]>bestN){bestN=counts[s];bestS=s;}
+    for(const s in counts) if(counts[s]>bestN||(counts[s]===bestN&&s<bestS)){bestN=counts[s];bestS=s;}   // ties: lowest letter, whatever the row order
     consFrac[c]= depth? bestN/depth : 0;
-    consensus[c]= depth===0 ? "-" : (consFrac[c] >= (opt?.consThresh ?? 0.5) ? bestS : (alpha.isProt?"x":"n"));
+    consShare[c]= n? bestN/n : 0;
+    // a gap where fewer than half the sequences have a residue (SOUL.md §9.8), so that an
+    // insertion in one sequence does not read as the consensus
+    consensus[c]= occupancy[c]<0.5 ? "-" : (consFrac[c] >= (opt?.consThresh ?? 0.5) ? bestS : (alpha.isProt?"x":"n"));
 
     // sequence-logo information content, with the e_n small-sample correction
     const s_ = syms.length;
@@ -752,7 +837,7 @@ function analyse(rows, alpha, opt){
     stack.sort((a,b)=>a[1]-b[1]);
     logo[c]=stack;
   }
-  return {L,n,comp,entropy,conservation,occupancy,consensus,consFrac,infoContent,logo,
+  return {L,n,comp,entropy,conservation,occupancy,consensus,consFrac,consShare,infoContent,logo,
           symbols:conservationSymbols(rows,0,L)};
 }
 
@@ -792,7 +877,8 @@ function residueCharge(res,pH,set){
 /** Net charge of a whole sequence including termini. */
 function netCharge(seq,pH,set){
   const p=PKA[set]||PKA.EMBOSS;
-  let q = 1/(1+Math.pow(10,pH-p.nterm)) - 1/(1+Math.pow(10,p.cterm-pH));
+  const nt=p.ntermBy?.[seq[0]?.toUpperCase()] ?? p.nterm, ct=p.ctermBy?.[seq[seq.length-1]?.toUpperCase()] ?? p.cterm;
+  let q = 1/(1+Math.pow(10,pH-nt)) - 1/(1+Math.pow(10,ct-pH));
   for(const ch of seq){ const c=ch.toUpperCase(); if(!isGap(c)) q+=residueCharge(c,pH,set); }
   return q;
 }
@@ -806,27 +892,25 @@ function isoelectric(seq,set){
   return (lo+hi)/2;
 }
 const SCALES = {
-  kd:{name:"Kyte–Doolittle hydropathy",table:KD,min:-4.5,max:4.5,signed:true},
-  eisenberg:{name:"Eisenberg hydrophobicity",table:EISEN,min:-2.53,max:1.38,signed:true},
-  hopp:{name:"Hopp–Woods hydrophilicity",table:HOPP,min:-3.4,max:3.0,signed:true},
-  volume:{name:"Residue volume (Å³)",table:VOL,min:60.1,max:227.8,signed:false},
-  polarity:{name:"Grantham polarity",table:POLAR,min:4.9,max:13.0,signed:false}
+  kd:{name:"Kyte–Doolittle hydropathy",table:KD,min:-4.5,max:4.5,signed:true,win:9},
+  eisenberg:{name:"Eisenberg hydrophobicity",table:EISEN,min:-2.53,max:1.38,signed:true,win:9},
+  hopp:{name:"Hopp–Woods hydrophilicity",table:HOPP,min:-3.4,max:3.0,signed:true,win:7},
+  volume:{name:"Residue volume (Å³)",table:VOL,min:60.1,max:227.8,signed:false,win:1},
+  polarity:{name:"Grantham polarity",table:POLAR,min:4.9,max:13.0,signed:false,win:1}
 };
-/** Sliding-window mean of a scale over the UNGAPPED sequence, projected back to columns. */
-function windowedScale(seq,coordRow,map,rowIdx,table,win){
-  const bare=map.ungapped[rowIdx];
-  const vals=new Float64Array(bare.length);
-  for(let i=0;i<bare.length;i++) vals[i]= table[bare[i]] ?? 0;
+/** Sliding-window mean of a scale over an ungapped sequence; NaN where no residue has a value. */
+function windowedScale(bare,table,win){
   const half=Math.floor(win/2), out=new Float64Array(bare.length);
   for(let i=0;i<bare.length;i++){
     let s=0,k=0;
-    for(let j=Math.max(0,i-half);j<=Math.min(bare.length-1,i+half);j++){s+=vals[j];k++;}
-    out[i]= k? s/k : 0;
+    for(let j=Math.max(0,i-half);j<=Math.min(bare.length-1,i+half);j++){ const x=table[bare[j]]; if(x!=null){s+=x;k++;} }
+    out[i]= k? s/k : NaN;
   }
   return out;
 }
 /** GC fraction in a sliding window over ungapped bases. */
-function gcWindow(bare,win){
+function gcWindow(seq,win){
+  const bare=seq.toUpperCase();
   const out=new Float64Array(bare.length), half=Math.floor(win/2);
   for(let i=0;i<bare.length;i++){
     let gc=0,k=0;
@@ -834,7 +918,7 @@ function gcWindow(bare,win){
       const b=bare[j]; if("ACGTU".includes(b)){k++; if(b==="G"||b==="C") gc++;}
       else if(b==="S"){k++;gc++;} else if(b==="W") k++;
     }
-    out[i]= k? gc/k : 0;
+    out[i]= k? gc/k : NaN;
   }
   return out;
 }
@@ -850,8 +934,8 @@ function revComp(s){
   return s.split("").reverse().map(c=>m[c.toUpperCase()]||"N").join("");
 }
 /** Open reading frames across all six frames. */
-function findORFs(bare,codeId,minCodons){
-  const out=[], L=bare.length;
+function findORFs(seq,codeId,minCodons){
+  const bare=seq.toUpperCase(), out=[], L=bare.length;
   for(const strand of [1,-1]){
     const s = strand===1 ? bare.replace(/U/g,"T") : revComp(bare).replace(/U/g,"T");
     const tbl=codonTable(codeId);
@@ -892,6 +976,8 @@ function findSites(bare,enzymes){
 
 const S = {
   rows:[], alpha:null, map:null, ana:null, pim:null, aligned:false, sourceName:"",
+  assumed:false,       // aligned only because lengths are equal and there are no gaps
+  engineUsed:null,     // what made this alignment; written into every export
   overlayVals:null, annotations:[], annSeq:1, sel:null, layout:null,
   structure:null, structure2:null, compare:null,
   view:{
@@ -899,20 +985,33 @@ const S = {
     showConsensus:true, showConservation:true, showOccupancy:false, showLogo:false,
     showSymbols:true, showTranslation:false,
     overlay:"none", pH:7.4, pkaSet:"EMBOSS", win:9, gcWin:25,
-    codeId:1, frame:0, consThresh:0.5, gapPolicy:"ignore", labelW:0, hideGapCols:false
+    codeId:1, frame:0, consThresh:0.5, gapPolicy:"ignore", labelW:0, hideGapCols:false, showKey:false
   }
 };
 
 const esc = s => String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const DEFAULT_VIEW={...S.view};
 function setStatus(msg,kind){ const el=$("#status"); el.textContent=msg; el.className=kind||""; }
+/** In the export dialog as well as the status line, which is behind it. */
+function say(msg,kind){ setStatus(msg,kind); $("#exportMsg").textContent=msg; $("#exportMsg").className="note "+(kind||""); }
+function setWarning(msg){ $("#warn p").textContent=msg; $("#warn").hidden=!msg; }
+/* native dialogs: Escape closes them and focus stays inside */
+function openDialog(id){ const d=$(id); if(d.open) return; d.showModal ? d.showModal() : d.setAttribute("open",""); }
+function closeDialog(id){ const d=$(id); if(!d.open) return;
+  if(d.close) d.close(); else { d.removeAttribute("open"); d.dispatchEvent(new Event("close")); } }
+const BUILTIN_ENGINE="built-in progressive (k-mer distances, UPGMA guide tree, Gotoh affine profile/profile)";
+const engineText=()=>S.engineUsed || (!S.aligned ? "not aligned"
+  : S.assumed ? "none; loaded with equal lengths and no gaps, taken as already aligned"
+  : "loaded pre-aligned; not aligned by this tool");
 
 function recompute(){
   if(!S.rows.length){ S.map=null;S.ana=null;S.pim=null; return; }
-  const L=S.rows[0].seq.length;
-  for(const r of S.rows) if(r.seq.length<L) r.seq = r.seq.padEnd(L,"-");
-  S.map = new CoordMap(S.rows);
-  S.ana = analyse(S.rows,S.alpha,{gapPolicy:S.view.gapPolicy,consThresh:S.view.consThresh});
-  S.pim = S.rows.length<=400 ? identityMatrix(S.rows) : null;
+  // Pad a copy to the longest row for drawing; the first row's length used to cut the rest off.
+  const L=Math.max(...S.rows.map(r=>r.seq.length));
+  S.shown = S.rows.map(r=>({...r,seq:r.seq.padEnd(L,"-")}));
+  S.map = new CoordMap(S.shown);
+  S.ana = analyse(S.shown,S.alpha,{gapPolicy:S.view.gapPolicy,consThresh:S.view.consThresh});
+  S.pim = S.aligned && S.rows.length<=400 ? identityMatrix(S.rows) : null;
   computeOverlay();
 }
 
@@ -930,22 +1029,33 @@ function computeOverlay(){
     } else if(ov==="gc"){
       out.push(gcWindow(bare,v.gcWin));
     } else if(SCALES[ov]){
-      const t=SCALES[ov].table, half=Math.floor(v.win/2), a=new Float64Array(bare.length);
-      for(let i=0;i<bare.length;i++){
-        let s=0,k=0;
-        for(let j=Math.max(0,i-half);j<=Math.min(bare.length-1,i+half);j++){
-          const x=t[bare[j]]; if(x!=null){s+=x;k++;}
-        }
-        a[i]= k? s/k : 0;
-      }
-      out.push(a);
+      out.push(windowedScale(bare,SCALES[ov].table,v.win));
     } else out.push(new Float64Array(bare.length));
   }
   S.overlayVals=out;
 }
 
-/* ---------- colour resolution ---------- */
+/* ---------- colour resolution ----------
+   The figure and its legend key both take their colours from here. */
+const LIGHT={bg:"#ffffff",fg:"#14181d",muted:"#5b6672",line:"#dfe4ea",accent:"#2563eb"};
+const DARK ={bg:"#0f1319",fg:"#e6ebf1",muted:"#9aa7b4",line:"#252c36",accent:"#4b86f7"};
+let P=LIGHT;   // palette of the figure being drawn
+const isDark=()=>{ const t=document.documentElement.getAttribute("data-theme");
+  return t ? t==="dark" : !!window.matchMedia?.("(prefers-color-scheme:dark)").matches; };
+/** Accent blue at an opacity, flattened onto the background: rgba() is not SVG 1.1. */
+function tint(a){ const u=[1,3,5].map(i=>parseInt(P.bg.slice(i,i+2),16));
+  return "rgb("+[37,99,235].map((v,i)=>Math.round(u[i]+(v-u[i])*a)).join(",")+")"; }
+const identityColor=f=>tint(0.18+0.62*f), consensusColor=share=>tint(0.10+0.55*share);
+const schemeColor=(res,sch)=>CS[sch]?.(res.toUpperCase())||null;
+/** What the active overlay is, with every setting that changes its numbers. */
+function overlayLabel(){
+  const v=S.view, sc=SCALES[v.overlay];
+  if(v.overlay==="charge") return `Side-chain charge at pH ${(+v.pH).toFixed(1)}, ${v.pkaSet} pKa set`;
+  if(v.overlay==="gc") return `GC content, ${v.gcWin} nt window`;
+  return sc ? sc.name+(v.win>1?`, mean over ${v.win} residues`:"") : "";
+}
 function overlayColor(val){
+  if(Number.isNaN(val)) return null;
   const ov=S.view.overlay;
   if(ov==="charge") return diverging(clamp(val,-1,1));
   if(ov==="gc")     return viridis(val);
@@ -963,22 +1073,24 @@ function cellColor(res,col,row){
   }
   const sch=v.scheme;
   if(sch==="none") return null;
+  if(!S.aligned && (sch==="conservation"||sch==="identity")) return null;
   if(sch==="conservation") return viridis(S.ana.conservation[col]);
   if(sch==="identity"){
     const cons=S.ana.consensus[col];
     if(res.toUpperCase()===cons.toUpperCase()){
-      const f=S.ana.consFrac[col];
-      return `rgba(37,99,235,${(0.18+0.62*f).toFixed(3)})`;
+      return identityColor(S.ana.consFrac[col]);
     }
     return null;
   }
-  if(v.threshold>0 && S.ana.consFrac[col] < v.threshold) return null;
-  const fn=CS[sch]; return fn? fn(res.toUpperCase()) : null;
+  if(v.threshold>0 && S.aligned && S.ana.consFrac[col] < v.threshold) return null;
+  return schemeColor(res,sch);
 }
 
 /* ---------- layout ---------- */
 function computeLayout(){
-  const v=S.view, L=S.ana?S.ana.L:0, n=S.rows.length;
+  // rows that are not aligned have no column statistics to draw
+  const v=S.aligned ? S.view : {...S.view,showConservation:false,showOccupancy:false,showLogo:false,showConsensus:false,showSymbols:false};
+  const L=S.ana?S.ana.L:0, n=S.rows.length;
   const pad=10;
   const fontPx=Math.min(v.cellH-3, v.cellW*1.25);
   const labelW = v.labelW || clamp(Math.max(...S.rows.map(r=>r.id.length))*7+16, 70, 240);
@@ -994,7 +1106,7 @@ function computeLayout(){
   const blockH = rulerH + rowsH + consH + symH + transH + trkCons + trkOcc + trkLogo + gapH;
   return {pad,labelW,perBlock,blocks,rulerH,rowsH,consH,symH,transH,trkCons,trkOcc,trkLogo,
           gapH,blockH,fontPx,L,n,
-          width: pad*2+labelW+perBlock*v.cellW+8,
+          width: Math.max(pad*2+labelW+perBlock*v.cellW+8, v.showKey?KEY_WIDTH+2*pad:0),
           height: pad*2+blocks*blockH};
 }
 
@@ -1005,14 +1117,26 @@ function render(){
     svg.setAttribute("width",10); svg.setAttribute("height",10); svg.innerHTML="";
     return;
   }
-  const v=S.view, lay=computeLayout(); S.layout=lay;
+  const lay=computeLayout(); S.layout=lay;
+  const fig=drawFigure(isDark()?DARK:LIGHT,lay,S.sel);
+  svg.setAttribute("width",fig.width);
+  svg.setAttribute("height",fig.height);
+  svg.setAttribute("viewBox",`0 0 ${fig.width} ${fig.height}`);
+  svg.innerHTML=fig.markup;
+  refreshLegendText();
+  if(!fig.letters)
+    setStatus(`Large alignment (${lay.n}×${lay.L} cells) — showing block view without letters. Zoom in or export a column range.`,"");
+}
+/** The figure as markup, in one palette: the screen draws its theme and the selection, an export neither. */
+function drawFigure(palette,lay,selection){
+  P=palette;
+  const v=S.view;
   const {pad,labelW,perBlock,blocks,rulerH,consH,symH,transH,trkCons,trkOcc,trkLogo,blockH,fontPx,L,n}=lay;
   const cw=v.cellW, ch=v.cellH;
   const cellsShown = L*n;
   const drawLetters = cw>=7 && ch>=9 && cellsShown<=400000;
 
   const out=[];
-  out.push(`<rect x="0" y="0" width="${lay.width}" height="${lay.height}" fill="var(--bg)"/>`);
   const gridX = pad+labelW;
 
   // x-position list, identical for every block — build once
@@ -1025,13 +1149,13 @@ function render(){
 
     /* ruler */
     let ry=top+rulerH-4;
-    out.push(`<g class="ruler" font-size="9" fill="var(--muted)" font-family="monospace">`);
+    out.push(`<g class="ruler" font-size="9" fill="${P.muted}" font-family="monospace">`);
     const step = cw>=12?10 : cw>=8?20 : 50;
     for(let c=c0;c<c1;c++){
       const num=c+1;
       if(num%step===0||c===c0){
         const x=gridX+(c-c0)*cw+cw/2;
-        out.push(`<line x1="${x.toFixed(1)}" y1="${(ry+1).toFixed(1)}" x2="${x.toFixed(1)}" y2="${(ry+4).toFixed(1)}" stroke="var(--line)"/>`);
+        out.push(`<line x1="${x.toFixed(1)}" y1="${(ry+1).toFixed(1)}" x2="${x.toFixed(1)}" y2="${(ry+4).toFixed(1)}" stroke="${P.line}"/>`);
         out.push(`<text x="${x.toFixed(1)}" y="${ry.toFixed(1)}" text-anchor="middle">${num}</text>`);
       }
     }
@@ -1042,12 +1166,13 @@ function render(){
     for(let r=0;r<n;r++){
       const y=rowTop+r*ch;
       // label
-      out.push(`<text x="${pad+labelW-8}" y="${(y+ch*0.74).toFixed(1)}" text-anchor="end" font-size="${Math.min(12,ch-4)}" fill="var(--fg)" font-family="sans-serif">${esc(S.rows[r].id.slice(0,34))}</text>`);
+      out.push(`<text x="${pad+labelW-8}" y="${(y+ch*0.74).toFixed(1)}" text-anchor="end" font-size="${Math.min(12,ch-4)}" fill="${P.fg}" font-family="sans-serif">${esc(S.rows[r].id.slice(0,34))}</text>`);
       // background cells, run-merged
-      const seq=S.rows[r].seq;
-      let runStart=-1, runCol=null;
+      const seq=S.shown[r].seq;
+      let runStart=-1, runCol=null, onColor="", onBackground="";
       for(let c=c0;c<=c1;c++){
         const col = c<c1 ? cellColor(seq[c]||"-",c,r) : null;
+        if(P===DARK&&c<c1){ const ch_=isGap(seq[c])?"-":seq[c].toUpperCase(); const pale=col&&!(v.scheme==="identity"&&v.overlay==="none"); onColor+=pale?ch_:" "; onBackground+=pale?" ":ch_; }
         if(col!==runCol){
           if(runCol!==null && runStart>=0){
             const x=gridX+(runStart-c0)*cw, w=(c-runStart)*cw;
@@ -1058,8 +1183,10 @@ function render(){
       }
       // letters — one <text> per row-block, exact per-glyph x positions
       if(drawLetters){
-        const sub=seq.slice(c0,c1).toUpperCase().replace(/[.~]/g,"-");
-        out.push(`<text x="${xs}" y="${(y+ch*0.74).toFixed(1)}" text-anchor="middle" font-size="${fontPx.toFixed(1)}" font-family="monospace" fill="var(--fg)" xml:space="preserve">${esc(sub)}</text>`);
+        const letters=(t,fill)=>{ if(t.trim()) out.push(`<text x="${xs}" y="${(y+ch*0.74).toFixed(1)}" text-anchor="middle" font-size="${fontPx.toFixed(1)}" font-family="monospace" fill="${fill}" xml:space="preserve">${esc(t)}</text>`); };
+        // cell colours are the same in both themes and mostly pale: light letters vanish on them
+        if(P===DARK){ letters(onColor,LIGHT.fg); letters(onBackground,DARK.fg); }
+        else letters(seq.slice(c0,c1).toUpperCase().replace(/[.~ ]/g,"-"),P.fg);
       }
     }
 
@@ -1068,19 +1195,19 @@ function render(){
     /* ClustalX conservation symbols */
     if(symH){
       const sub=S.ana.symbols.slice(c0,c1);
-      out.push(`<text x="${xs}" y="${(cy+9).toFixed(1)}" text-anchor="middle" font-size="10" font-family="monospace" fill="var(--muted)" xml:space="preserve">${esc(sub)}</text>`);
+      out.push(`<text x="${xs}" y="${(cy+9).toFixed(1)}" text-anchor="middle" font-size="10" font-family="monospace" fill="${P.muted}" xml:space="preserve">${esc(sub)}</text>`);
       cy+=symH;
     }
     /* consensus row */
     if(consH){
-      out.push(`<text x="${pad+labelW-8}" y="${(cy+ch*0.74).toFixed(1)}" text-anchor="end" font-size="11" fill="var(--muted)">consensus</text>`);
+      out.push(`<text x="${pad+labelW-8}" y="${(cy+ch*0.74).toFixed(1)}" text-anchor="end" font-size="11" fill="${P.muted}">consensus</text>`);
       for(let c=c0;c<c1;c++){
-        const f=S.ana.consFrac[c];
-        out.push(`<rect x="${(gridX+(c-c0)*cw).toFixed(1)}" y="${cy.toFixed(1)}" width="${cw}" height="${ch}" fill="rgba(37,99,235,${(0.10+0.55*f).toFixed(3)})"/>`);
+        const f=S.ana.consShare[c];
+        out.push(`<rect x="${(gridX+(c-c0)*cw).toFixed(1)}" y="${cy.toFixed(1)}" width="${cw}" height="${ch}" fill="${consensusColor(f)}"/>`);
       }
       if(drawLetters){
         const sub=S.ana.consensus.slice(c0,c1).join("");
-        out.push(`<text x="${xs}" y="${(cy+ch*0.74).toFixed(1)}" text-anchor="middle" font-size="${fontPx.toFixed(1)}" font-family="monospace" fill="var(--fg)" xml:space="preserve">${esc(sub)}</text>`);
+        out.push(`<text x="${xs}" y="${(cy+ch*0.74).toFixed(1)}" text-anchor="middle" font-size="${fontPx.toFixed(1)}" font-family="monospace" fill="${P.fg}" xml:space="preserve">${esc(sub)}</text>`);
       }
       cy+=consH;
     }
@@ -1088,7 +1215,7 @@ function render(){
     if(transH){
       const rowIdx=0, bare=S.map.ungapped[rowIdx];
       const aa=translate(bare,v.frame,v.codeId);
-      out.push(`<text x="${pad+labelW-8}" y="${(cy+ch*0.74).toFixed(1)}" text-anchor="end" font-size="11" fill="var(--muted)">translation</text>`);
+      out.push(`<text x="${pad+labelW-8}" y="${(cy+ch*0.74).toFixed(1)}" text-anchor="end" font-size="11" fill="${P.muted}">translation</text>`);
       let s="";
       for(let c=c0;c<c1;c++){
         const p=S.map.posAt(rowIdx,c);
@@ -1096,12 +1223,12 @@ function render(){
         const q=p-v.frame;
         s += (q>=0 && q%3===1 && aa[(q-1)/3]) ? aa[(q-1)/3] : " ";
       }
-      out.push(`<text x="${xs}" y="${(cy+ch*0.74).toFixed(1)}" text-anchor="middle" font-size="${fontPx.toFixed(1)}" font-family="monospace" fill="var(--accent)" xml:space="preserve">${esc(s)}</text>`);
+      out.push(`<text x="${xs}" y="${(cy+ch*0.74).toFixed(1)}" text-anchor="middle" font-size="${fontPx.toFixed(1)}" font-family="monospace" fill="${P.accent}" xml:space="preserve">${esc(s)}</text>`);
       cy+=transH;
     }
     /* conservation bars */
     if(trkCons){
-      out.push(`<text x="${pad+labelW-8}" y="${(cy+13).toFixed(1)}" text-anchor="end" font-size="10" fill="var(--muted)">conservation</text>`);
+      out.push(`<text x="${pad+labelW-8}" y="${(cy+13).toFixed(1)}" text-anchor="end" font-size="10" fill="${P.muted}">conservation</text>`);
       const h=trkCons-8;
       for(let c=c0;c<c1;c++){
         const t=S.ana.conservation[c], bh=Math.max(0.6,t*h);
@@ -1111,24 +1238,24 @@ function render(){
     }
     /* occupancy */
     if(trkOcc){
-      out.push(`<text x="${pad+labelW-8}" y="${(cy+12).toFixed(1)}" text-anchor="end" font-size="10" fill="var(--muted)">occupancy</text>`);
+      out.push(`<text x="${pad+labelW-8}" y="${(cy+12).toFixed(1)}" text-anchor="end" font-size="10" fill="${P.muted}">occupancy</text>`);
       const h=trkOcc-8;
       for(let c=c0;c<c1;c++){
         const t=S.ana.occupancy[c], bh=Math.max(0.6,t*h);
-        out.push(`<rect x="${(gridX+(c-c0)*cw+0.5).toFixed(1)}" y="${(cy+2+h-bh).toFixed(1)}" width="${(cw-1).toFixed(1)}" height="${bh.toFixed(1)}" fill="var(--muted)" opacity=".55"/>`);
+        out.push(`<rect x="${(gridX+(c-c0)*cw+0.5).toFixed(1)}" y="${(cy+2+h-bh).toFixed(1)}" width="${(cw-1).toFixed(1)}" height="${bh.toFixed(1)}" fill="${P.muted}" opacity=".55"/>`);
       }
       cy+=trkOcc;
     }
     /* sequence logo */
     if(trkLogo){
-      out.push(`<text x="${pad+labelW-8}" y="${(cy+14).toFixed(1)}" text-anchor="end" font-size="10" fill="var(--muted)">logo (bits)</text>`);
+      out.push(`<text x="${pad+labelW-8}" y="${(cy+14).toFixed(1)}" text-anchor="end" font-size="10" fill="${P.muted}">logo (bits)</text>`);
       const h=trkLogo-8, maxB=S.alpha.maxBits;
       for(let c=c0;c<c1;c++){
         const stack=S.ana.logo[c]; let yb=cy+2+h;
         for(const [sym,bits] of stack){
           const sh=(bits/maxB)*h;
           if(sh<0.7) continue;
-          const col=(CS[S.alpha.isProt?"clustal":"nucleotide"](sym))||"var(--muted)";
+          const col=(CS[S.alpha.isProt?"clustal":"nucleotide"](sym))||P.muted;
           const x=gridX+(c-c0)*cw+cw/2;
           out.push(`<g transform="translate(${x.toFixed(1)},${yb.toFixed(1)}) scale(${(cw/9).toFixed(3)},${(sh/9).toFixed(3)})">`+
                    `<text x="0" y="0" text-anchor="middle" font-size="12" font-family="monospace" font-weight="700" fill="${col}">${esc(sym)}</text></g>`);
@@ -1154,23 +1281,144 @@ function render(){
       }
     }
     /* live selection */
-    if(S.sel){
-      const from=Math.max(S.sel.from,c0), to=Math.min(S.sel.to,c1-1);
+    if(selection){
+      const from=Math.max(selection.from,c0), to=Math.min(selection.to,c1-1);
       if(from<=to){
         const x=gridX+(from-c0)*cw, w=(to-from+1)*cw;
-        const y = S.sel.row===-1 ? rowTop : rowTop+S.sel.row*ch;
-        const hh= S.sel.row===-1 ? n*ch : ch;
-        out.push(`<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${hh.toFixed(1)}" fill="var(--accent)" opacity=".2" stroke="var(--accent)" stroke-dasharray="3 2"/>`);
+        const y = selection.row===-1 ? rowTop : rowTop+selection.row*ch;
+        const hh= selection.row===-1 ? n*ch : ch;
+        out.push(`<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${hh.toFixed(1)}" fill="${P.accent}" opacity=".2" stroke="${P.accent}" stroke-dasharray="3 2"/>`);
       }
     }
   }
 
-  svg.setAttribute("width",lay.width);
-  svg.setAttribute("height",lay.height);
-  svg.setAttribute("viewBox",`0 0 ${lay.width} ${lay.height}`);
-  svg.innerHTML=out.join("");
-  if(!drawLetters && cellsShown>400000)
-    setStatus(`Large alignment (${n}×${L} = ${cellsShown.toLocaleString()} cells) — showing block view without letters. Zoom in or export a column range.`,"");
+  let y=pad+blocks*blockH, width=lay.width;
+  if(v.showKey){
+    const key=keyMarkup(figureKey(),P);
+    out.push(`<g transform="translate(${pad},${y})">${key.markup}</g>`);
+    y+=key.height+8;
+  }
+  const caption=[S.aligned?`${n} sequences × ${L} columns`:`${n} sequences, NOT ALIGNED: columns do not correspond`,
+    overlayLabel(), S.aligned?CONSERVATION_DEFINITION():""].filter(Boolean).join(" · ");
+  for(const l of wrapText(caption,width-2*pad,10)){
+    y+=13; out.push(`<text x="${pad}" y="${y-3}" font-size="10" fill="${P.muted}">${esc(l)}</text>`);
+  }
+  const height=y+pad;
+  return {width,height,letters:drawLetters||cellsShown<=400000,
+    markup:`<g font-family="sans-serif"><rect x="0" y="0" width="${width}" height="${height}" fill="${P.bg}"/>${out.join("")}</g>`};
+}
+const CONSERVATION_DEFINITION=()=>`conservation = (1 − Shannon entropy / maximum) × occupancy, gaps ${S.view.gapPolicy==="symbol"?"counted as a symbol":"ignored in the entropy"}`;
+
+/* ---------- legend key ----------
+   The same key as the full app (app/src/render/key.ts): read from the settings the figure is
+   drawn from, coloured by the same functions, and drawn once for the file and for the figure. */
+const KEY_WIDTH=380;
+const textWidth=(s,px)=>s.length*px*0.58;
+function wrapText(text,max,px){
+  const out=[]; let line="";
+  for(const w of text.split(" ")){ const next=line?line+" "+w:w; if(line&&textWidth(next,px)>max){out.push(line);line=w;} else line=next; }
+  if(line) out.push(line); return out;
+}
+function figureKey(){
+  const v=S.view, out=[], prot=S.alpha.isProt;
+  const present=new Set(); for(const row of S.rows) for(const c of row.seq) if(!isGap(c)) present.add(c.toUpperCase());
+  const num=x=>String(+x.toFixed(2)).replace("-","\u2212");
+  const grad=(lo,hi,color,ticks)=>({stops:Array.from({length:24},(_,i)=>color(lo+(hi-lo)*i/23)),ticks:ticks.map(([x,label])=>({at:(x-lo)/(hi-lo),label}))});
+  const residues=sch=>{
+    const by=new Map(), none=[];
+    for(const c of [...present].sort()){ const k=schemeColor(c,sch); if(!k) none.push(c); else by.set(k,[...(by.get(k)||[]),c]); }
+    return {entries:[...by].map(([color,rs])=>({color,label:rs.join(", ")})),note:none.length?"Not coloured: "+none.join(", "):""};
+  };
+  if(v.overlay!=="none"){
+    const sc=v.overlay==="charge"?{min:-1,max:1,signed:true}:v.overlay==="gc"?{min:0,max:1}:SCALES[v.overlay];
+    const ticks=[[sc.min,num(sc.min)],[sc.max,num(sc.max)]]; if(sc.signed) ticks.splice(1,0,[0,"0"]);
+    const blank=new Set(); S.overlayVals.forEach((a,r)=>a.forEach((x,p)=>{ if(Number.isNaN(x)) blank.add(S.map.ungapped[r][p]); }));
+    out.push({title:overlayLabel(),entries:[grad(sc.min,sc.max,overlayColor,ticks)],
+      note:blank.size?"Not coloured, no value: "+[...blank].sort().join(", "):""});
+  } else if(v.scheme==="conservation")
+    out.push({title:"Residues coloured by column conservation",entries:[grad(0,1,viridis,[[0,"0"],[1,"1"]])],note:CONSERVATION_DEFINITION()});
+  else if(v.scheme==="identity")
+    out.push({title:"Residues identical to the consensus, by share of residues that agree",
+      entries:[grad(0.5,1,identityColor,[[0.5,"50%"],[1,"100%"]])],note:"Not coloured: residues that differ from the consensus"});
+  else if(v.scheme!=="none")
+    out.push({title:SCHEME_LABEL[v.scheme]+(v.threshold>0&&S.aligned?`, only in columns with at least ${Math.round(v.threshold*100)}% consensus`:""),...residues(v.scheme)});
+  if(S.aligned){
+    if(v.showSymbols) out.push({title:"Symbols: * the same residue in every sequence; : a strongly similar group; . a weakly similar group",entries:[]});
+    if(v.showConsensus) out.push({title:"Consensus row: share of all sequences with the consensus residue",
+      entries:[grad(0,1,consensusColor,[[0,"0%"],[1,"100%"]])],
+      note:`Letter shown where at least half the residues agree (otherwise ${prot?"x":"n"}); - where fewer than half the sequences have a residue`});
+    if(v.showConservation) out.push({title:"Track: conservation",entries:[grad(0,1,viridis,[[0,"0"],[1,"1"]])],note:CONSERVATION_DEFINITION()});
+    if(v.showOccupancy) out.push({title:"Track: occupancy",entries:[{color:P.muted,opacity:.55,label:"bar height 0% to 100% of sequences"}]});
+    if(v.showLogo){
+      const sch=prot?"clustal":"nucleotide";
+      out.push({title:`Sequence logo: letter height = information, 0 to ${+S.alpha.maxBits.toFixed(2)} bits, small-sample corrected; letters in ${SCHEME_LABEL[sch]}`,
+        ...(v.overlay==="none"&&v.scheme===sch?{entries:[]}:residues(sch))});
+    }
+  }
+  if(v.showTranslation&&S.alpha.isNuc) out.push({title:`Translation row: ${S.rows[0].id}, frame +${v.frame+1}, genetic code ${CODENAME[v.codeId]}`,entries:[]});
+  if(S.annotations.length) out.push({title:"Annotations",entries:S.annotations.map(a=>({color:a.color,label:a.label}))});
+  return out;
+}
+function keyMarkup(key,pal){
+  const PX=10, LINE=13, out=[]; let y=0;
+  const text=(t,x,at,fill,extra="")=>out.push(`<text x="${x.toFixed(1)}" y="${at.toFixed(1)}" font-size="${PX}" fill="${fill}"${extra}>${esc(t)}</text>`);
+  for(const sec of key){
+    for(const l of wrapText(sec.title,KEY_WIDTH,PX)){ y+=LINE; text(l,0,y-3,pal.fg,` font-weight="bold"`); }
+    let x=0; y+=3;
+    for(const e of sec.entries){
+      if(e.stops){
+        const w=200/e.stops.length;
+        e.stops.forEach((c,i)=>out.push(`<rect x="${(i*w).toFixed(2)}" y="${y}" width="${(w+(i<e.stops.length-1?0.3:0)).toFixed(2)}" height="10" fill="${c}"/>`));
+        out.push(`<rect x="0" y="${y}" width="200" height="10" fill="none" stroke="${pal.line}"/>`);
+        y+=10+LINE;
+        for(const t of e.ticks) text(t.label,t.at*200,y-3,pal.muted,` text-anchor="${t.at<=0?"start":t.at>=1?"end":"middle"}"`);
+      } else {
+        const w=17+textWidth(e.label,PX)+12;
+        if(x&&x+w>KEY_WIDTH){ x=0; y+=16; }
+        out.push(`<rect x="${x.toFixed(1)}" y="${y}" width="12" height="12" fill="${e.color}"${e.opacity?` fill-opacity="${e.opacity}"`:""} stroke="${pal.line}"/>`);
+        text(e.label,x+17,y+10,pal.fg); x+=w;
+      }
+    }
+    if(x) y+=16;
+    if(sec.note) for(const l of wrapText(sec.note,KEY_WIDTH,PX)){ y+=LINE; text(l,0,y-3,pal.muted); }
+    y+=6;
+  }
+  return {markup:`<g class="legend-key" font-family="sans-serif">${out.join("")}</g>`,width:KEY_WIDTH,height:Math.ceil(y)};
+}
+/** The key of the exported figure, whatever the screen theme. */
+function exportKey(){ P=LIGHT; return figureKey(); }
+function keySVG(){
+  const k=keyMarkup(exportKey(),LIGHT), width=k.width+20, height=k.height+20;
+  return {width,height,svg:`<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">`+
+    `<rect width="${width}" height="${height}" fill="${LIGHT.bg}"/><g transform="translate(10,10)">${k.markup}</g></svg>`};
+}
+/** A colour in words, for a figure legend. */
+function colorName(color){
+  const m=color.match(/^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i);
+  const [r,g,b]=m?m.slice(1).map(h=>parseInt(h,16)/255):(color.match(/\d+/g)||["0","0","0"]).slice(0,3).map(n=>+n/255);
+  const max=Math.max(r,g,b),min=Math.min(r,g,b),d=max-min,l=(max+min)/2;
+  if(d<(l>0.85?0.04:0.1)) return l>0.93?"white":l>0.7?"light grey":l>0.3?"grey":"black";
+  const h=60*(max===r?((g-b)/d+6)%6:max===g?(b-r)/d+2:(r-g)/d+4);
+  const name=[[12,"red"],[50,"orange"],[68,"yellow"],[90,"yellow-green"],[155,"green"],[185,"turquoise"],[205,"sky blue"],[255,"blue"],
+    [290,"purple"],[330,"magenta"],[350,"crimson"],[361,"red"]].find(([to])=>h<to)[1];
+  if(name==="red"&&l>0.65) return "pink";
+  return l>0.72?"light "+name:l<0.28?"dark "+name:name;
+}
+function legendText(key){
+  return key.map(sec=>{
+    const names=sec.entries.map(e=>e.stops?"":colorName(e.color));
+    const body=sec.entries.map((e,i)=>e.stops
+      ? e.ticks.map(t=>`${t.label} (${colorName(e.stops[Math.round(t.at*(e.stops.length-1))])})`).join(" to ")
+      : `${e.label} (${names[i]}${names.filter(n=>n===names[i]).length>1?" "+e.color:""})`).join("; ");
+    return `${sec.title}${body?": "+body:""}.${sec.note?" "+sec.note+".":""}`;
+  }).join(" ");
+}
+/** Follows the figure, but leaves the user's edits alone until the key itself changes. */
+let generatedLegend="";
+function refreshLegendText(force){
+  const box=$("#legendText"); if(!box||!S.rows.length) return;
+  const text=legendText(exportKey());
+  if(force||text!==generatedLegend){ box.value=text; generatedLegend=text; }
 }
 
 /* ---------- hit testing ---------- */
@@ -1195,7 +1443,7 @@ function tooltipHTML(row,col){
   const K=(k,val)=>`<div><span class="k">${k}</span> ${val}</div>`;
   let h="";
   if(row>=0){
-    const res=(S.rows[row].seq[col]||"-").toUpperCase();
+    const res=(S.shown[row].seq[col]||"-").toUpperCase();
     const p=S.map.posAt(row,col);
     h+=`<b>${esc(S.rows[row].id)}</b><br>`;
     if(isGap(res)) h+=K("Residue","gap");
@@ -1233,6 +1481,7 @@ function tooltipHTML(row,col){
   }
   h+=`<hr style="margin:6px 0">`;
   h+=K("Column",(col+1)+" of "+a.L);
+  if(!S.aligned) return h+K("Not aligned","no column statistics");
   h+=K("Consensus",a.consensus[col]+" ("+Math.round(a.consFrac[col]*100)+"%)");
   h+=K("Conservation",fmt(a.conservation[col],2));
   h+=K("Entropy",fmt(a.entropy[col],2)+" bits");
@@ -1278,49 +1527,35 @@ function download(name,data,type){
   a.href=u; a.download=name; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(()=>URL.revokeObjectURL(u),4000);
 }
-/** Resolve CSS custom properties so the exported SVG stands alone. */
-function resolveVars(svgText){
-  const cs=getComputedStyle(document.documentElement);
-  return svgText.replace(/var\(--([a-z0-9-]+)\)/g,(m,n)=>{
-    const v=cs.getPropertyValue("--"+n).trim();
-    // Strip any double quotes: a resolved value that contains them (e.g. a font stack like
-    // 'SF Mono') would break the enclosing attribute and produce malformed XML.
-    return (v || (n==="bg"?"#ffffff":n==="fg"?"#000000":"#888888")).replace(/"/g,"");
-  });
+/** The figure as exported: white background, no selection box, whatever is on screen. */
+function exportFigure(){
+  const fig=drawFigure(LIGHT,S.layout||computeLayout(),null);
+  return {width:fig.width,height:fig.height,
+    svg:`<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="${fig.width}" height="${fig.height}" viewBox="0 0 ${fig.width} ${fig.height}">${fig.markup}</svg>`};
 }
-function serializedSVG(){
-  const svg=$("#msa").cloneNode(true);
-  svg.setAttribute("xmlns","http://www.w3.org/2000/svg");
-  svg.setAttribute("xmlns:xlink","http://www.w3.org/1999/xlink");
-  let t=new XMLSerializer().serializeToString(svg);
-  t=resolveVars(t);
-  return `<?xml version="1.0" encoding="UTF-8"?>\n`+t;
+/** Record the resolution in the PNG (pHYs): canvas leaves it out, so 300 dpi files opened four times too large. */
+function setPngDpi(png,dpi){
+  const chunk=new Uint8Array(21), view=new DataView(chunk.buffer), ppm=Math.round(dpi/0.0254);
+  view.setUint32(0,9); chunk.set([0x70,0x48,0x59,0x73],4); view.setUint32(8,ppm); view.setUint32(12,ppm); chunk[16]=1;
+  let crc=0xffffffff;
+  for(let i=4;i<17;i++){ crc^=chunk[i]; for(let k=0;k<8;k++) crc=crc&1?0xedb88320^(crc>>>1):crc>>>1; }
+  view.setUint32(17,(crc^0xffffffff)>>>0);
+  const out=new Uint8Array(png.length+21); out.set(png.subarray(0,33)); out.set(chunk,33); out.set(png.subarray(33),54); return out;
 }
-function exportSVG(){
-  download((S.sourceName||"alignment")+".svg",serializedSVG(),"image/svg+xml;charset=utf-8");
-  setStatus("Exported SVG — text stays editable in Illustrator / Inkscape.","ok");
-}
-async function exportPNG(dpi){
-  const lay=S.layout; if(!lay) return;
-  let scale=dpi/96;
-  const MAXPX=16000;
-  if(lay.width*scale>MAXPX||lay.height*scale>MAXPX){
-    scale=Math.min(MAXPX/lay.width,MAXPX/lay.height);
-    setStatus(`Capped resolution to stay under the browser canvas limit (${Math.round(scale*96)} dpi).`,"");
-  }
+async function exportPNG(fig,name,dpi){
+  const MAXPX=16000, want=dpi/96, scale=Math.min(want,MAXPX/fig.width,MAXPX/fig.height), got=Math.round(scale*96);
   try{ await document.fonts.ready; }catch(e){}
-  const url=URL.createObjectURL(new Blob([serializedSVG()],{type:"image/svg+xml;charset=utf-8"}));
-  const img=new Image();
-  await new Promise((res,rej)=>{img.onload=res;img.onerror=()=>rej(new Error("render failed"));img.src=url;});
-  const cv=document.createElement("canvas");
-  cv.width=Math.round(lay.width*scale); cv.height=Math.round(lay.height*scale);
-  const ctx=cv.getContext("2d");
-  ctx.fillStyle=getComputedStyle(document.documentElement).getPropertyValue("--bg").trim()||"#fff";
-  ctx.fillRect(0,0,cv.width,cv.height);
-  ctx.scale(scale,scale); ctx.drawImage(img,0,0);
-  URL.revokeObjectURL(url);
-  cv.toBlob(b=>{ download((S.sourceName||"alignment")+"_"+Math.round(scale*96)+"dpi.png",b);
-                 setStatus("Exported PNG.","ok"); },"image/png");
+  const url=URL.createObjectURL(new Blob([fig.svg],{type:"image/svg+xml;charset=utf-8"}));
+  try{
+    const img=new Image();
+    await new Promise((res,rej)=>{img.onload=res;img.onerror=()=>rej(new Error("render failed"));img.src=url;});
+    const cv=document.createElement("canvas");
+    cv.width=Math.round(fig.width*scale); cv.height=Math.round(fig.height*scale);
+    const ctx=cv.getContext("2d"); ctx.scale(scale,scale); ctx.drawImage(img,0,0);
+    const blob=await new Promise((res,rej)=>cv.toBlob(b=>b?res(b):rej(new Error("PNG encoding failed")),"image/png"));
+    download(`${name}_${got}dpi.png`,new Blob([setPngDpi(new Uint8Array(await blob.arrayBuffer()),got)],{type:"image/png"}));
+    say(scale<want?`Downloaded PNG at ${got} dpi — capped below ${dpi} dpi by the browser's canvas limit. Export SVG for full resolution.`:`Downloaded PNG at ${got} dpi.`,scale<want?"err":"ok");
+  } finally { URL.revokeObjectURL(url); }
 }
 /* RFC-4180 quoting, and defuse the four characters Excel reads as a formula (AW-20). */
 function csvField(v){ v=String(v); if(/^[=+\-@]/.test(v)) v="'"+v; return /[",\n\r]/.test(v) ? '"'+v.replace(/"/g,'""')+'"' : v; }
@@ -1328,9 +1563,9 @@ function csvField(v){ v=String(v); if(/^[=+\-@]/.test(v)) v="'"+v; return /[",\n
 const PID_DEFINITION = "percent identity = identical residues / columns where neither sequence has a gap";
 function csvHeader(){
   return `# MSA Workbench Lite — ${S.sourceName||"alignment"}\n`+
-         `# alignment engine: built-in progressive (k-mer distances, UPGMA guide tree, Gotoh affine profile/profile)\n`+
+         `# alignment engine: ${engineText()}\n`+
          `# ${PID_DEFINITION}\n`+
-         `# conservation = ${S.ana? "normalised Shannon entropy, gaps "+S.view.gapPolicy : "n/a"}\n`;
+         `# ${CONSERVATION_DEFINITION()}\n`;
 }
 function exportColumnCSV(){
   const a=S.ana;
@@ -1349,20 +1584,46 @@ function exportPIM(){
 }
 function exportProject(){
   const p={schemaVersion:1, tool:"MSA Workbench Lite", created:new Date().toISOString(),
-    alphabet:S.alpha.type, aligned:S.aligned, sourceName:S.sourceName,
+    alphabet:S.alpha.type, aligned:S.aligned, alignmentAssumed:S.assumed, engine:S.engineUsed, sourceName:S.sourceName,
     sequences:S.rows.map(r=>({id:r.id,desc:r.desc,seq:r.seq})),
     view:S.view, annotations:S.annotations};
   download((S.sourceName||"project")+".msaproj.json",JSON.stringify(p,null,1),"application/json");
 }
+/** Everything is checked before any of it is used, so a damaged file changes nothing. */
 function loadProject(txt){
-  const p=JSON.parse(txt);
-  if(!p.sequences) throw new Error("Not a project file");
-  S.rows=p.sequences; S.alpha=makeAlphabet(p.alphabet||detectAlphabet(S.rows));
-  Object.assign(S.view,p.view||{}); S.annotations=p.annotations||[];
-  S.annSeq=(S.annotations.reduce((m,a)=>Math.max(m,a.id),0)||0)+1;
-  S.aligned=!!p.aligned; S.sourceName=p.sourceName||"project";
-  recompute(); buildSidebar(); render();
-  setStatus("Project loaded (schema v"+(p.schemaVersion||1)+").","ok");
+  let p; try{ p=JSON.parse(txt); }catch(e){ throw new Error("the file is not complete JSON."); }
+  if(!p||!Array.isArray(p.sequences)||!p.sequences.length) throw new Error("it is not a project saved by this tool (it has no sequences).");
+  const rows=p.sequences.map((r,i)=>{
+    if(!r||typeof r.id!=="string"||typeof r.seq!=="string"||!/^[A-Za-z.\-~* ]*$/.test(r.seq)) throw new Error(`sequence ${i+1} is damaged.`);
+    return {id:r.id,desc:typeof r.desc==="string"?r.desc:"",seq:r.seq};
+  });
+  // the full app saves isProtein/ntType, this one saves alphabet
+  const type=["protein","dna","rna"].includes(p.alphabet)?p.alphabet
+    : typeof p.isProtein==="boolean" ? (p.isProtein?"protein":p.ntType==="rna"?"rna":"dna") : detectAlphabet(rows);
+  const alpha=makeAlphabet(type), view={...DEFAULT_VIEW,scheme:alpha.defaultScheme}, saved=p.view||{};
+  const range={pH:[0,14],win:[1,25],gcWin:[5,101],cellW:[4,30],cellH:[6,34],threshold:[0,1],consThresh:[0,1],frame:[0,2],labelW:[0,240]};
+  const choice={scheme:alpha.schemes,overlay:(alpha.isProt?OVERLAYS_PROT:OVERLAYS_NUC).map(o=>o[0]),pkaSet:Object.keys(PKA),gapPolicy:["ignore","symbol"]};
+  for(const k in view){
+    const x=saved[k];
+    if(typeof x!==typeof view[k]) continue;
+    if(range[k]&&!(x>=range[k][0]&&x<=range[k][1])) continue;
+    if(choice[k]&&!choice[k].includes(x)) continue;
+    if(k==="codeId"&&!CODE[x]) continue;
+    view[k]=x;
+  }
+  const L=Math.max(...rows.map(r=>r.seq.length));
+  const annotations=(Array.isArray(p.annotations)?p.annotations:[]).filter(a=>a&&Number.isInteger(a.from)&&Number.isInteger(a.to)&&
+    a.from>=0&&a.to<L&&a.from<=a.to&&Number.isInteger(a.row)&&a.row>=-1&&a.row<rows.length&&/^#[0-9a-f]{6}$/i.test(a.color))
+    .map(a=>({...a,label:String(a.label)}));
+  S.rows=rows; S.alpha=alpha; S.view=view; S.sel=null; S.annotations=annotations;
+  S.annSeq=(annotations.reduce((m,a)=>Math.max(m,+a.id||0),0)||0)+1;
+  annotations.forEach(a=>{ if(!Number.isInteger(a.id)) a.id=S.annSeq++; });
+  S.aligned=p.aligned===true&&new Set(rows.map(r=>r.seq.length)).size===1;
+  S.assumed=p.alignmentAssumed===true;
+  S.engineUsed=typeof p.engine==="string"&&p.engine.trim()?p.engine.replace(/\s+/g," ").trim():null;
+  S.sourceName=String(p.sourceName||p.name||"project");
+  setWarning(""); refreshAll();
+  setStatus(`Project "${S.sourceName}" loaded.`,"ok");
 }
 
 /* ══════════════════════════════════════════════════════════════════════════
@@ -1418,6 +1679,25 @@ async function accessionFor(id,seq,log){
   log("Resolved "+upi+" → "+sp.id);
   return sp.id;
 }
+/** Nothing is sent to a folding service until this resolves true. Escape and Cancel both mean no. */
+let ESM_ALLOWED=false;
+function askConsent(residues){
+  if(ESM_ALLOWED) return Promise.resolve(true);
+  $("#consentBody").innerHTML=`<p class="note">No precomputed AlphaFold model was found for this sequence, so folding it means
+    <b>sending it to a third party</b>. Nothing has been sent yet.</p>
+    <div class="stat"><span>What is sent</span><b>${residues} residues, ungapped</b></div>
+    <div class="stat"><span>Where</span><b>api.esmatlas.com</b></div>
+    <div class="stat"><span>Operated by</span><b>Meta AI (ESM Atlas)</b></div>
+    <p class="note">If this is unpublished and you would rather it did not leave this machine, cancel: everything else works offline.</p>`;
+  $("#consentRemember").checked=false;
+  return new Promise(resolve=>{
+    let ok=false;
+    $("#mConsent").addEventListener("close",()=>{ if(ok&&$("#consentRemember").checked) ESM_ALLOWED=true; resolve(ok); },{once:true});
+    $("#bConsentYes").onclick=()=>{ ok=true; closeDialog("#mConsent"); };
+    $("#bConsentNo").onclick=()=>closeDialog("#mConsent");
+    openDialog("#mConsent");
+  });
+}
 /** The single swappable seam. Returns {pdbText, source, plddtScale, meta}. */
 async function foldSequence(id,seq,log){
   const clean=seq.toUpperCase();
@@ -1432,11 +1712,15 @@ async function foldSequence(id,seq,log){
         if(Array.isArray(j)&&j.length){
           const e=j[0];
           const pr=await fetch(e.pdbUrl);            // URL read from the API, never string-built
-          if(pr.ok){
+          const canonical=e.uniprotSequence||e.sequence||"";
+          // An accession in a header is a claim: a construct or variant does not have the
+          // canonical protein's numbering, so its model must not be painted onto this row.
+          if(modelOffset(canonical,clean)===null)
+            log(`The AlphaFold model for ${acc} does not contain this row's sequence. Predicting instead…`);
+          else if(pr.ok){
             log("Loaded AlphaFold model.");
             return {pdbText:await pr.text(), source:"afdb", plddtScale:100,
-                    meta:{acc, id:e.entryId||("AF-"+acc), mean:e.globalMetricValue,
-                          canonical:e.uniprotSequence||e.sequence||""}};
+                    meta:{acc, id:e.entryId||("AF-"+acc), mean:e.globalMetricValue, canonical}};
           }
         }
       } else log("AlphaFold DB has no model for "+acc+" ("+r.status+").");
@@ -1448,6 +1732,7 @@ async function foldSequence(id,seq,log){
     throw new Error(`No precomputed model, and the sequence is ${clean.length} aa — ESMFold's limit is ${ESM_MAX} aa.`);
   if(!ESM_OK.test(clean))
     throw new Error("Sequence contains characters ESMFold rejects (only the 20 standard amino acids plus B, J, X, Z).");
+  if(!await askConsent(clean.length)) throw new Error("Cancelled — nothing was sent. No precomputed model was available for this sequence.");
   log(`Not found. Folding ${clean.length} aa with ESMFold — typically ${clean.length<150?"2–5":"15–30"} s…`);
   const call = () => fetch("https://api.esmatlas.com/foldSequence/v1/pdb/",{
     method:"POST", body:clean, signal:AbortSignal.timeout(120000)
@@ -1535,14 +1820,17 @@ function tmScore(fitted,reference,targetLength){
   return s/targetLength;
 }
 const tmVerdict = tm => tm>=0.5 ? "same fold" : (tm>=0.3 ? "possible similarity" : "essentially random");
+/** Cα by residue number: first chain, first alternate location, as in app/src/structure/kabsch.ts. */
 function caCoords(pdbText){
-  const m=new Map();
+  const m=new Map(); let chain;
   for(const line of pdbText.split("\n")){
-    if(!line.startsWith("ATOM")) continue;
-    if(line.slice(12,16).trim()!=="CA") continue;
+    if(!line.startsWith("ATOM")||line.slice(12,16).trim()!=="CA") continue;
+    if(!/^[ A]?$/i.test(line.charAt(16))) continue;
+    chain ??= line.charAt(21);
+    if(line.charAt(21)!==chain) continue;
     const resi=parseInt(line.slice(22,26).trim(),10);
     const x=parseFloat(line.slice(30,38)),y=parseFloat(line.slice(38,46)),z=parseFloat(line.slice(46,54));
-    if(Number.isFinite(resi)&&Number.isFinite(x)) m.set(resi,[x,y,z]);
+    if(Number.isFinite(resi)&&Number.isFinite(x)&&!m.has(resi)) m.set(resi,[x,y,z]);
   }
   return m;
 }
@@ -1575,22 +1863,31 @@ function load3Dmol(){
     document.head.appendChild(s);
   });
 }
-/** Offset between model residue numbering and our ungapped row index. */
+/**
+ * Offset between model residue numbering and our ungapped row index, or null when the row is
+ * not part of the model's sequence. Null used to be 0, the same as a perfect match, which
+ * shifted every colour, highlight and RMSD pair without a word.
+ */
 function modelOffset(canonical,ours){
   if(!canonical||canonical===ours) return 0;
   const i=canonical.indexOf(ours);
-  return i>0 ? i : 0;
+  return i>=0 ? i : null;
 }
+/** One request at a time, and none may finish on data that has since been replaced. */
+let STRUCT_JOB=0;
+const CHANGED="The alignment changed while the structure was loading, so that structure was discarded. Ask for it again.";
+function beginStruct(){ const mine=++STRUCT_JOB; $("#sFold").disabled=$("#sCompare").disabled=true;
+  return ()=>{ if(mine!==STRUCT_JOB) throw new Error(CHANGED); }; }
+function endStruct(){ $("#sFold").disabled=$("#sCompare").disabled=false; }
 async function showStructure(){
   const row=STRUCT_ROW;
   if(!S.rows[row]) return;
   const info=$("#sinfo");
-  const log=m=>{ info.textContent=m; };
+  const id=S.rows[row].id, seq=S.map.ungapped[row], check=beginStruct();
+  const log=m=>{ check(); info.textContent=m; };
   try{
-    $("#sFold").disabled=true;
-    await load3Dmol();
-    const seq=S.map.ungapped[row];
-    const res=await foldSequence(S.rows[row].id,seq,log);
+    await load3Dmol(); check();
+    const res=await foldSequence(id,seq,log); check();
     const offset=modelOffset(res.meta.canonical||"",seq);
     S.structure={...res,row,offset};
     S.structure2=null; S.compare=null;   // single-structure view supersedes any comparison
@@ -1603,7 +1900,7 @@ async function showStructure(){
     VIEWER.zoomTo(); VIEWER.render();
     const afdb = res.source==="afdb";
     info.innerHTML =
-      `<div class="pair"><b>${esc(S.rows[row].id.slice(0,44))}</b></div>`+
+      `<div class="pair"><b>${esc(id.slice(0,44))}</b></div>`+
       `<div class="chips">`+
         `<span class="chip"><b>${afdb?esc(res.meta.id||"AlphaFold"):"ESMFold v1"}</b>`+
           `<i>${afdb?"AlphaFold DB · precomputed":"predicted on demand"}</i></span>`+
@@ -1619,8 +1916,8 @@ async function showStructure(){
         ` Click any column in the alignment to highlight that residue. `+
         `<span style="opacity:.75">Data ${afdb?"AlphaFold DB":"ESM Atlas"}, CC-BY-4.0.</span></div>`;
   }catch(e){
-    log("⚠ "+e.message);
-  }finally{ $("#sFold").disabled=false; }
+    info.textContent="⚠ "+e.message;
+  }finally{ endStruct(); }
 }
 /** Colour function for one loaded structure, honouring the active mode. */
 function colorFnFor(st,fallback){
@@ -1659,21 +1956,24 @@ function applyStructureColor(){
  * floppy and will wreck an otherwise good fit.
  */
 async function compareStructures(){
-  const info=$("#sinfo"), log=m=>{info.textContent=m;};
+  const info=$("#sinfo"); let check=()=>{};
+  const log=m=>{ check(); info.textContent=m; };
   const rowA=STRUCT_ROW, rowB=STRUCT_ROW2;
   if(rowA===rowB){ log("⚠ Pick two different sequences to compare."); return; }
+  if(!S.aligned){ log("⚠ Superposition pairs up residues by alignment column, so align the sequences first."); return; }
+  const idA=S.rows[rowA].id, idB=S.rows[rowB].id;
+  check=beginStruct();
   try{
-    $("#sCompare").disabled=true;
-    await load3Dmol();
+    await load3Dmol(); check();
 
     // reference structure (row A) — reuse if already fetched
     let refSt=S.structure;
     if(!refSt || refSt.row!==rowA){
-      const r=await foldSequence(S.rows[rowA].id,S.map.ungapped[rowA],m=>log("Reference: "+m));
+      const r=await foldSequence(idA,S.map.ungapped[rowA],m=>log("Reference: "+m)); check();
       refSt={...r,row:rowA,offset:modelOffset(r.meta.canonical||"",S.map.ungapped[rowA])};
       S.structure=refSt;
     }
-    const r2=await foldSequence(S.rows[rowB].id,S.map.ungapped[rowB],m=>log("Comparison: "+m));
+    const r2=await foldSequence(idB,S.map.ungapped[rowB],m=>log("Comparison: "+m)); check();
     const mobSt={...r2,row:rowB,offset:modelOffset(r2.meta.canonical||"",S.map.ungapped[rowB])};
 
     log("Superposing on shared alignment columns…");
@@ -1719,11 +2019,11 @@ async function compareStructures(){
 
     const pid = S.pim ? fmt(S.pim[rowA][rowB],1)+"%" : "–";
     info.innerHTML =
-      `<div class="pair"><b>${esc(S.rows[rowA].id.slice(0,30))}</b>`+
-      `<span class="vs">vs</span><b>${esc(S.rows[rowB].id.slice(0,30))}</b></div>`+
+      `<div class="pair"><b>${esc(idA.slice(0,30))}</b>`+
+      `<span class="vs">vs</span><b>${esc(idB.slice(0,30))}</b></div>`+
       `<div class="chips">`+
         `<span class="chip"><b>${fmt(sup.rmsd,2)} Å</b><i>RMSD</i></span>`+
-        `<span class="chip ${tm>=0.5?'good':'warn'}"><b>${fmt(tm,3)}</b><i>TM-score · ${tmVerdict(tm)}</i></span>`+
+        `<span class="chip ${tm>=0.5?'good':'warn'}"><b>${fmt(tm,3)}</b><i>TM-score by ${esc(idA.slice(0,18))} · ${tmVerdict(tm)}</i></span>`+
         `<span class="chip"><b>${sup.pairs}</b><i>Cα pairs matched</i></span>`+
         `<span class="chip"><b>${pid}</b><i>sequence identity</i></span>`+
         (excluded?`<span class="chip"><b>${excluded}</b><i>excluded · pLDDT &lt; ${CUT}</i></span>`:``)+
@@ -1732,8 +2032,8 @@ async function compareStructures(){
       `best-fit of the algorithm's choosing. TM-score &gt; 0.5 means the same fold; ~0.17 is what two `+
       `random structures score. Colour by <b>backbone deviation</b> to see where they disagree.</div>`;
   }catch(e){
-    log("⚠ "+e.message);
-  }finally{ $("#sCompare").disabled=false; }
+    info.textContent="⚠ "+e.message;
+  }finally{ endStruct(); }
 }
 /** Click a column → light that residue up on every loaded model that has it. */
 function highlightResidue(row,col){
@@ -1754,20 +2054,30 @@ function highlightResidue(row,col){
 /* ══════════════════════════════════════════════════════════════════════════
    SIDEBAR
    ══════════════════════════════════════════════════════════════════════════ */
-const SCHEME_LABEL={clustal:"ClustalX",zappo:"Zappo",taylor:"Taylor",nucleotide:"Nucleotide",
+const SCHEME_LABEL={clustal:"Clustal residue colours (fixed)",zappo:"Zappo",taylor:"Taylor",nucleotide:"Nucleotide",
   purine:"Purine / pyrimidine",identity:"Identity to consensus",conservation:"Conservation",none:"None"};
 const OVERLAYS_PROT=[["none","None (use colour scheme)"],["charge","Charge (pH-dependent)"],
   ["kd","Hydrophobicity — Kyte–Doolittle"],["eisenberg","Hydrophobicity — Eisenberg"],
   ["hopp","Hydrophilicity — Hopp–Woods"],["volume","Residue volume"],["polarity","Grantham polarity"]];
 const OVERLAYS_NUC=[["none","None (use colour scheme)"],["gc","GC content (window)"]];
 
+const CONTROL_NAMES={cType:"Sequence type",cScheme:"Colour scheme",cOverlay:"Property overlay",cPka:"pKa set",nCode:"Genetic code",nFrame:"Reading frame",
+  cThresh:"Consensus threshold",cPH:"pH",cWin:"Smoothing window",cGc:"GC window",lW:"Cell width",lH:"Row height"};
 function buildSidebar(){
+  // a rebuild must not lose focus, folded sections or the scroll position
+  const side=$("#side"), focused=side.contains(document.activeElement)?document.activeElement.id:"", scroll=side.scrollTop;
+  const folds=new Map([...side.querySelectorAll("details")].map(d=>[d.querySelector("summary").textContent,d.open]));
+  sidebarHTML();
+  for(const d of side.querySelectorAll("details")){ const o=folds.get(d.querySelector("summary").textContent); if(o!==undefined) d.open=o; }
+  side.scrollTop=scroll; if(focused) document.getElementById(focused)?.focus();
+}
+function sidebarHTML(){
   if(!S.rows.length){ $("#side").innerHTML=`<p class="note">No data loaded.<br><br>
     Click <b>Load data…</b> to paste or open a FASTA / Clustal file, drag a file onto the window,
     or press <b>Example</b> for a globin family.</p>`; return; }
   const v=S.view, a=S.ana, prot=S.alpha.isProt;
   const ov = prot?OVERLAYS_PROT:OVERLAYS_NUC;
-  const sel=(id,opts,cur)=>`<select id="${id}" class="grow">`+opts.map(([k,l])=>
+  const sel=(id,opts,cur)=>`<select id="${id}" class="grow" aria-label="${esc(CONTROL_NAMES[id])}">`+opts.map(([k,l])=>
     `<option value="${k}"${k===cur?" selected":""}>${esc(l)}</option>`).join("")+`</select>`;
   const chk=(id,label,on)=>`<label class="chk"><input type="checkbox" id="${id}"${on?" checked":""}> ${label}</label>`;
 
@@ -1775,33 +2085,36 @@ function buildSidebar(){
   /* summary */
   h+=`<details class="sect" open><summary>Alignment</summary><div class="body">
     <div class="stat"><span>Sequences</span><b>${a.n}</b></div>
-    <div class="stat"><span>Columns</span><b>${a.L}</b></div>
-    <div class="stat"><span>Type</span><b>${S.alpha.label}</b></div>
+    ${S.aligned?`<div class="stat"><span>Columns</span><b>${a.L}</b></div>`:""}
+    <label for="cType">Sequence type</label><div class="row">${sel("cType",[["protein","Protein"],["dna","DNA"],["rna","RNA"]],S.alpha.type)}</div>
+    ${!S.aligned?`<p class="note">Not aligned yet. Identity, conservation, consensus and superposition compare columns,
+      so they appear once the sequences are aligned.</p>`:`
+    <div class="stat"><span>Engine</span><b>${esc(S.engineUsed||(S.assumed?"none (assumed aligned)":"none (loaded aligned)"))}</b></div>
     <div class="stat"><span>Mean pairwise identity</span><b>${S.pim?fmt(meanIdentity(S.pim),1)+"%":"–"}</b></div>
     <div class="stat"><span>Gap fraction</span><b>${fmt(100*(1-avg(a.occupancy)),1)}%</b></div>
     <div class="stat"><span>Fully conserved columns</span><b>${countFull(a)}</b></div>
-    <p class="note">% identity counts columns where neither sequence has a gap.</p>
+    <p class="note">% identity counts columns where neither sequence has a gap.</p>`}
   </div></details>`;
 
   /* colour */
   h+=`<details class="sect" open><summary>Colour</summary><div class="body">
     <label>Colour scheme</label><div class="row">${sel("cScheme",S.alpha.schemes.map(s=>[s,SCHEME_LABEL[s]]),v.scheme)}</div>
-    <label>Only colour columns above ${Math.round(v.threshold*100)}% consensus</label>
-    <input type="range" id="cThresh" min="0" max="1" step="0.05" value="${v.threshold}" style="width:100%">
+    <label>Only colour columns above <b id="threshVal">${Math.round(v.threshold*100)}</b>% consensus</label>
+    <input type="range" aria-label="${CONTROL_NAMES.cThresh}" id="cThresh" min="0" max="1" step="0.05" value="${v.threshold}" style="width:100%">
     <label>Property overlay</label><div class="row">${sel("cOverlay",ov,v.overlay)}</div>
     ${v.overlay==="charge"?`
       <label>pH = <b id="phVal">${v.pH}</b></label>
-      <input type="range" id="cPH" min="0" max="14" step="0.1" value="${v.pH}" style="width:100%">
+      <input type="range" aria-label="${CONTROL_NAMES.cPH}" id="cPH" min="0" max="14" step="0.1" value="${v.pH}" style="width:100%">
       <label>pKa set</label><div class="row">${sel("cPka",Object.keys(PKA).map(k=>[k,k]),v.pkaSet)}</div>
       <div class="legend"><span>${legendGrad("negative","positive")}</span></div>
       <p class="note">Henderson–Hasselbalch. At pH 7.4 Asp/Glu ≈ −1, Lys/Arg ≈ +1, His only ~11% protonated.</p>`:``}
     ${SCALES[v.overlay]?`
-      <label>Smoothing window = <b>${v.win}</b> residues</label>
-      <input type="range" id="cWin" min="1" max="25" step="2" value="${v.win}" style="width:100%">
+      <label>Smoothing window = <b id="winVal">${v.win}</b> residues</label>
+      <input type="range" aria-label="${CONTROL_NAMES.cWin}" id="cWin" min="1" max="25" step="2" value="${v.win}" style="width:100%">
       <p class="note">${esc(SCALES[v.overlay].name)}. Window runs over the ungapped sequence.</p>`:``}
     ${v.overlay==="gc"?`
-      <label>GC window = <b>${v.gcWin}</b> bases</label>
-      <input type="range" id="cGc" min="5" max="101" step="2" value="${v.gcWin}" style="width:100%">`:``}
+      <label>GC window = <b id="gcVal">${v.gcWin}</b> bases</label>
+      <input type="range" aria-label="${CONTROL_NAMES.cGc}" id="cGc" min="5" max="101" step="2" value="${v.gcWin}" style="width:100%">`:``}
   </div></details>`;
 
   /* tracks */
@@ -1817,8 +2130,15 @@ function buildSidebar(){
   /* layout */
   h+=`<details class="sect"><summary>Layout</summary><div class="body">
     ${chk("lWrap","Wrap to window width",v.wrap)}
-    <label>Cell width ${v.cellW}px</label><input type="range" id="lW" min="4" max="30" value="${v.cellW}" style="width:100%">
-    <label>Row height ${v.cellH}px</label><input type="range" id="lH" min="6" max="34" value="${v.cellH}" style="width:100%">
+    <label>Cell width <b id="lWVal">${v.cellW}</b> px</label><input type="range" aria-label="${CONTROL_NAMES.lW}" id="lW" min="4" max="30" value="${v.cellW}" style="width:100%">
+    <label>Row height <b id="lHVal">${v.cellH}</b> px</label><input type="range" aria-label="${CONTROL_NAMES.lH}" id="lH" min="6" max="34" value="${v.cellH}" style="width:100%">
+  </div></details>`;
+
+  h+=`<details class="sect" open><summary>Legend key</summary><div class="body">
+    ${chk("kFig","Place key on figure",v.showKey)}
+    <label for="legendText">Legend text, to copy and edit</label>
+    <textarea id="legendText" rows="5"></textarea>
+    <p class="note">The key alone is in Export, as SVG and PNG.</p>
   </div></details>`;
 
   /* nucleotide tools */
@@ -1851,6 +2171,7 @@ function buildSidebar(){
 
   $("#side").innerHTML=h;
   wireSidebar();
+  refreshLegendText(true);
 }
 const avg = arr => { let s=0; for(const x of arr) s+=x; return arr.length? s/arr.length : 0; };
 function countFull(a){ let k=0; for(let c=0;c<a.L;c++) if(a.consFrac[c]>=1 && a.occupancy[c]>=1) k++; return k; }
@@ -1860,23 +2181,29 @@ function legendGrad(lo,hi){
     <span style="display:flex;justify-content:space-between"><span>${lo}</span><span>0</span><span>${hi}</span></span></span>`;
 }
 
+let pendingRender=0, pendingOverlay=false;
+function scheduleRender(overlay){
+  pendingOverlay ||= !!overlay;
+  pendingRender ||= requestAnimationFrame(()=>{ pendingRender=0; if(pendingOverlay) computeOverlay(); pendingOverlay=false; render(); });
+}
 function wireSidebar(){
   const v=S.view, on=(id,ev,fn)=>{const e=$("#"+id); if(e) e.addEventListener(ev,fn);};
   const redraw=()=>{ render(); };
   const rebuild=()=>{ buildSidebar(); render(); };
   on("cScheme","change",e=>{v.scheme=e.target.value;redraw();});
-  on("cThresh","input",e=>{v.threshold=+e.target.value;rebuild();});
-  on("cOverlay","change",e=>{v.overlay=e.target.value;computeOverlay();rebuild();});
-  on("cPH","input",e=>{v.pH=+e.target.value;$("#phVal").textContent=v.pH.toFixed(1);computeOverlay();redraw();});
+  on("cOverlay","change",e=>{v.overlay=e.target.value;v.win=SCALES[v.overlay]?.win??v.win;computeOverlay();rebuild();});
+  on("cType","change",e=>setSequenceType(e.target.value));
+  // A slider must survive its own event, or the drag ends after one step: change the number
+  // beside it and redraw, at most once a frame, but never rebuild the sidebar.
+  const slider=(id,out,key,show,overlay)=>on(id,"input",e=>{ v[key]=+e.target.value; $("#"+out).textContent=show(v[key]); scheduleRender(overlay); });
+  slider("cThresh","threshVal","threshold",x=>Math.round(x*100));
+  slider("cPH","phVal","pH",x=>x.toFixed(1),true); slider("cWin","winVal","win",String,true); slider("cGc","gcVal","gcWin",String,true);
+  slider("lW","lWVal","cellW",String); slider("lH","lHVal","cellH",String);
   on("cPka","change",e=>{v.pkaSet=e.target.value;computeOverlay();redraw();});
-  on("cWin","input",e=>{v.win=+e.target.value;computeOverlay();rebuild();});
-  on("cGc","input",e=>{v.gcWin=+e.target.value;computeOverlay();rebuild();});
   const t=(id,key)=>on(id,"change",e=>{v[key]=e.target.checked;render();});
   t("tCons","showConsensus"); t("tSym","showSymbols"); t("tBar","showConservation");
-  t("tOcc","showOccupancy"); t("tLogo","showLogo"); t("tTrans","showTranslation");
+  t("tOcc","showOccupancy"); t("tLogo","showLogo"); t("tTrans","showTranslation"); t("kFig","showKey");
   on("lWrap","change",e=>{v.wrap=e.target.checked;render();});
-  on("lW","input",e=>{v.cellW=+e.target.value;rebuild();});
-  on("lH","input",e=>{v.cellH=+e.target.value;rebuild();});
   on("nCode","change",e=>{v.codeId=+e.target.value;render();});
   on("nFrame","change",e=>{v.frame=+e.target.value;render();});
   on("nOrf","click",()=>{
@@ -1935,42 +2262,65 @@ SNLSDLHAHKLRVDPVNFKLLSHCLLSTLAVHLPNDFTPAVHASLDKFLSSVSTVLTSKYR
 VQLSGEEKAAVLALWDKVNEEEVGGEALGRLLVVYPWTQRFFDSFGDLSNPGAVMGNPKVKAHGKKVLHSFGEGVHHLDNL
 KGTFAALSELHCDKLHVDPENFRLLGNVLVVVLARHFGKDFTPELQASYQKVVAGVANALAHKYH`;
 
+/** Everything that depends on the rows, after they or their type change. */
+function refreshAll(){
+  $("#pAlpha").textContent=`${S.alpha.label} · ${S.rows.length} seq${S.aligned?"":" · unaligned"}`;
+  if(!S.alpha.isProt) $("#struct").classList.remove("on");
+  recompute(); refreshStructRows(); buildSidebar(); render();
+}
 function loadText(text,name){
-  const recs=parseAny(text);
-  if(!recs.length){ setStatus("Could not find any sequences in that input.","err"); return; }
-  S.rows=recs.map(r=>({id:r.id,desc:r.desc,seq:r.seq}));
+  const {rows,warnings}=parseAny(text);
+  if(!rows.length) throw new Error("No sequences found in that input.");
+  S.rows=rows;
   S.sourceName=(name||"alignment").replace(/\.[^.]+$/,"");
   S.alpha=makeAlphabet(detectAlphabet(S.rows));
   S.view.scheme=S.alpha.defaultScheme;
   S.view.overlay="none";
-  S.annotations=[]; S.sel=null; S.structure=null;
-  const lens=new Set(S.rows.map(r=>r.seq.length));
-  S.aligned = lens.size===1 && S.rows.some(r=>/[-.]/.test(r.seq));
-  $("#pAlpha").textContent=`${S.alpha.label} · ${S.rows.length} seq`;
-  if(!S.aligned && lens.size===1) S.aligned=true;
-  recompute(); buildSidebar(); render(); refreshStructRows();
-  setStatus(S.aligned
-    ? `Loaded ${S.rows.length} ${S.alpha.label.toLowerCase()} sequences (already aligned, ${S.ana.L} columns).`
-    : `Loaded ${S.rows.length} unaligned ${S.alpha.label.toLowerCase()} sequences — press Align.`,"ok");
+  S.annotations=[]; S.sel=null; S.engineUsed=null;
+  S.aligned = rows.length>1 && new Set(rows.map(r=>r.seq.length)).size===1;
+  S.assumed = S.aligned && !rows.some(r=>/[-.~]/.test(r.seq));
+  refreshAll();
+  const what=`Loaded ${rows.length} ${S.alpha.isProt?"protein":S.alpha.label} sequence${rows.length===1?"":"s"}`;
+  setStatus(!S.aligned ? `${what}, not aligned${rows.length>1?" — press Align":""}.`
+    : S.assumed ? `${what} of equal length (${S.ana.L}) with no gaps: treated as already aligned. Press Align if they are not.`
+    : `${what}, already aligned (${S.ana.L} columns).`,"ok");
+  setWarning(warnings.join(" "));
+}
+/** Load whatever this is. Returns the reason if it could not be, having changed nothing. */
+function loadAny(text,name){
+  try{
+    if(/^\uFEFF?\s*\{/.test(text)){ try{ loadProject(text); }catch(e){ throw new Error("Could not load this as a project: "+e.message); } }
+    else loadText(text,name);
+    return "";
+  }catch(e){ setStatus(e.message,"err"); return e.message; }
+}
+function setSequenceType(type){
+  S.alpha=makeAlphabet(type); S.view.scheme=S.alpha.defaultScheme; S.view.overlay="none";
+  refreshAll();
+  setStatus(`Sequence type set to ${S.alpha.label}.`+(S.engineUsed?" The alignment itself was made with the previous type: press Align to redo it.":""),"ok");
 }
 function doAlign(){
   if(!S.rows.length) return;
   if($("#engine").value==="asis"){
     const L=Math.max(...S.rows.map(r=>r.seq.length));
     for(const r of S.rows) r.seq=r.seq.padEnd(L,"-");
-    S.aligned=true; recompute(); buildSidebar(); render();
-    setStatus("Using sequences as provided.","ok"); return;
+    S.aligned=true; S.assumed=false; S.engineUsed="none; used as provided, short rows padded with gaps on the right";
+    refreshAll(); setStatus("Using sequences as provided.","ok"); return;
   }
   setStatus("Aligning… (progressive: k-mer distances → UPGMA guide tree → profile alignment)");
+  $("#bAlign").disabled=true;
+  const rows=S.rows;
   setTimeout(()=>{
     try{
+      if(rows!==S.rows) return;   // new data arrived in between
       const t0=performance.now();
       const aligned=progressiveAlign(S.rows.map(r=>r.seq),{isProt:S.alpha.isProt});
       S.rows.forEach((r,i)=>r.seq=aligned[i]);
-      S.aligned=true; S.annotations=[]; S.sel=null;
-      recompute(); buildSidebar(); render(); refreshStructRows();
+      S.aligned=true; S.assumed=false; S.engineUsed=BUILTIN_ENGINE; S.annotations=[]; S.sel=null;
+      refreshAll(); setWarning("");
       setStatus(`Aligned ${S.rows.length} sequences → ${S.ana.L} columns in ${Math.round(performance.now()-t0)} ms.`,"ok");
     }catch(e){ setStatus("Alignment failed: "+e.message,"err"); }
+    finally{ $("#bAlign").disabled=false; }
   },20);
 }
 function refreshStructRows(){
@@ -1979,6 +2329,7 @@ function refreshStructRows(){
   $("#sRow2").innerHTML=opts;
   STRUCT_ROW=0; STRUCT_ROW2=Math.min(1,S.rows.length-1);
   $("#sRow").value="0"; $("#sRow2").value=String(STRUCT_ROW2);
+  STRUCT_JOB++;   // and anything still loading
   // a new alignment invalidates any loaded structures and their superposition
   S.structure=null; S.structure2=null; S.compare=null;
   if(VIEWER){ VIEWER.clear(); VIEWER.render(); }
@@ -1986,38 +2337,54 @@ function refreshStructRows(){
 }
 
 /* ---------- events ---------- */
-$("#bLoad").onclick=()=>$("#mLoad").classList.add("on");
-$("#bLoadCancel").onclick=()=>$("#mLoad").classList.remove("on");
+const loadFromDialog=(text,name)=>{ const problem=loadAny(text,name); $("#loadMsg").textContent=problem; if(!problem) closeDialog("#mLoad"); };
+$("#bLoad").onclick=()=>{ $("#loadMsg").textContent=""; openDialog("#mLoad"); };
+$("#bLoadCancel").onclick=()=>closeDialog("#mLoad");
 $("#bLoadGo").onclick=()=>{
   const t=$("#taSeq").value.trim();
-  if(t){ loadText(t,"pasted"); $("#mLoad").classList.remove("on"); }
+  if(t) loadFromDialog(t,"pasted"); else $("#loadMsg").textContent="Paste some sequences first.";
 };
 $("#fSeq").onchange=async e=>{
   const f=e.target.files[0]; if(!f) return;
-  loadText(await f.text(),f.name); $("#mLoad").classList.remove("on"); e.target.value="";
+  loadFromDialog(await f.text(),f.name); e.target.value="";
 };
-$("#bExample").onclick=()=>loadText(EXAMPLE,"globins");
+$("#bExample").onclick=()=>loadAny(EXAMPLE,"globins");
 $("#bAlign").onclick=doAlign;
-$("#bExport").onclick=()=>{ if(!S.rows.length){setStatus("Nothing to export yet.","err");return;} $("#mExport").classList.add("on"); };
-$("#bExportClose").onclick=()=>$("#mExport").classList.remove("on");
+$("#bWarnClose").onclick=()=>setWarning("");
+$("#bSide").onclick=()=>$("#bSide").setAttribute("aria-expanded",String(document.body.classList.toggle("side-open")));
+$("#bExport").onclick=()=>{ if(!S.rows.length){setStatus("Nothing to export yet.","err");return;} $("#exportMsg").textContent=""; openDialog("#mExport"); };
+$("#bExportClose").onclick=()=>closeDialog("#mExport");
 $("#mExport").addEventListener("click",async e=>{
   const x=e.target.getAttribute("data-x"); if(!x) return;
+  if(!S.aligned && ["clustal","phylip","csv","pim"].includes(x))
+    return say("These sequences are not aligned, so there are no columns to export. Press Align first.","err");
+  const name=S.sourceName||"alignment", SVG="image/svg+xml;charset=utf-8";
   try{
-    if(x==="svg") exportSVG();
-    else if(x==="png") await exportPNG(+$("#pngDpi").value);
-    else if(x==="fasta") download(S.sourceName+"_aligned.fasta",toFasta(S.rows));
-    else if(x==="clustal") download(S.sourceName+".aln",toClustal(S.rows));
-    else if(x==="phylip") download(S.sourceName+".phy",toPhylip(S.rows));
+    if(x==="png") return await exportPNG(exportFigure(),name,+$("#pngDpi").value);
+    if(x==="keypng") return await exportPNG(keySVG(),name+"_key",+$("#pngDpi").value);
+    if(x==="pim" && !S.pim) return say("Identity matrix not computed (over 400 sequences).","err");
+    if(x==="svg") download(name+".svg",exportFigure().svg,SVG);
+    else if(x==="keysvg") download(name+"_key.svg",keySVG().svg,SVG);
+    else if(x==="fasta") download(name+(S.aligned?"_aligned":"")+".fasta",toFasta(S.rows));
+    else if(x==="clustal"){
+      download(name+".aln",toClustal(S.rows));
+      if(repeatedIds(S.rows).length) return say("Downloaded — but Clustal joins rows by name, and some names are used more than once. Programs will not read those rows back correctly.","err");
+    }
+    else if(x==="phylip"){
+      download(name+".phy",toPhylip(S.rows));
+      if(repeatedIds(S.rows.map(r=>({id:r.id.slice(0,10)}))).length) return say("Downloaded — but Phylip's 10-character name limit made some names identical.","err");
+    }
     else if(x==="csv") exportColumnCSV();
     else if(x==="pim") exportPIM();
-    else if(x==="gff") download(S.sourceName+"_annotations.gff3",toGFF3());
+    else if(x==="gff") download(name+"_annotations.gff3",toGFF3());
     else if(x==="proj") exportProject();
-  }catch(err){ setStatus("Export failed: "+err.message,"err"); }
+    say("Downloaded.","ok");
+  }catch(err){ say("Export failed: "+err.message,"err"); }
 });
 $("#fProj").onchange=async e=>{
   const f=e.target.files[0]; if(!f) return;
-  try{ loadProject(await f.text()); $("#mExport").classList.remove("on"); }
-  catch(err){ setStatus("Could not load project: "+err.message,"err"); }
+  const problem=loadAny(await f.text(),f.name);
+  if(problem) say(problem,"err"); else closeDialog("#mExport");
   e.target.value="";
 };
 $("#bTheme").onclick=()=>{
@@ -2029,8 +2396,8 @@ $("#bTheme").onclick=()=>{
 };
 const STRUCT_HELP=`<div class="sempty">
   <b>Get a 3D structure for any protein in your alignment.</b><br>
-  If the sequence is a known protein it loads its <b>AlphaFold</b> model instantly; otherwise it is
-  folded on demand with <b>ESMFold</b> (up to 400 aa). Colour it by the conservation computed from
+  If the sequence is a known protein it loads its <b>AlphaFold</b> model instantly; otherwise it can be
+  folded with <b>ESMFold</b> (up to 400 aa), which sends the sequence to Meta AI and asks you first. Colour it by the conservation computed from
   <i>your</i> alignment, then pick a second sequence and press <b>Superpose</b> to overlay the two
   and get an RMSD measured over the columns they share, plus a TM-score.<br>
   <span style="opacity:.75">Click any column in the alignment to highlight that residue on the model.</span>
@@ -2057,8 +2424,7 @@ $("#sCompare").onclick=compareStructures;
 ["dragover","drop"].forEach(ev=>document.addEventListener(ev,e=>{e.preventDefault();}));
 document.addEventListener("drop",async e=>{
   const f=e.dataTransfer.files[0]; if(!f) return;
-  if(/\.json$/i.test(f.name)){ try{ loadProject(await f.text()); }catch(err){ setStatus(err.message,"err"); } }
-  else loadText(await f.text(),f.name);
+  loadAny(await f.text(),f.name);
 });
 
 /* hover tooltip + drag selection */
@@ -2090,10 +2456,10 @@ vp.addEventListener("click",e=>{
   const hit=hitTest(e.clientX,e.clientY);
   if(hit&&hit.row>=0) highlightResidue(hit.row,hit.col);
 });
+window.matchMedia?.("(prefers-color-scheme:dark)").addEventListener?.("change",()=>render());
 addEventListener("resize",()=>{ if(S.rows.length&&S.view.wrap) render(); });
 
 /* init */
 document.getElementById("pngNote").textContent="Vector SVG is better for journals.";
 buildSidebar();
-</script>
 </script>

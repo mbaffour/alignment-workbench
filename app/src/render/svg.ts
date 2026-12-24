@@ -133,6 +133,9 @@ export function alignmentToSVG(rows: readonly Row[], opts: SvgOptions): SvgResul
   const fontPx = Math.min(ch - 3, cw * 1.25);
   const drawLetters = cw >= 6 && ch >= 8;
 
+  /** identity shading is mixed with the background, so on the dark theme it is dark too */
+  const tinted = opts.scheme === "identity" && !opts.overlay;
+
   const out: string[] = [];
   out.push(`<rect x="0" y="0" width="${width}" height="${height}" fill="${bg}"/>`);
 
@@ -166,8 +169,15 @@ export function alignmentToSVG(rows: readonly Row[], opts: SvgOptions): SvgResul
       const seq = rows[r].seq;
       let runStart = -1;
       let runColor: string | null = null;
+      let onColor = "", onBackground = ""; // the dark theme's letters, split by what is behind them
       for (let c = c0; c <= c1; c++) {
         const color = c < c1 ? cellColor(seq[c] ?? "-", c, r, opts) : null;
+        if (opts.theme === "dark" && c < c1) {
+          const letter = isGap(seq[c]) ? "-" : seq[c].toUpperCase();
+          const pale = color !== null && !tinted;
+          onColor += pale ? letter : " ";
+          onBackground += pale ? " " : letter;
+        }
         if (color !== runColor) {
           if (runColor !== null && runStart >= 0) {
             const x = gridX + (runStart - c0) * cw;
@@ -179,11 +189,15 @@ export function alignmentToSVG(rows: readonly Row[], opts: SvgOptions): SvgResul
         }
       }
       if (drawLetters) {
-        const sub = escapeXml(seq.slice(c0, c1).toUpperCase().replace(/[.~ ]/g, "-"));
-        out.push(
+        const letters = (s: string, fill: string) => out.push(
           `<text x="${xs}" y="${(y + ch * 0.74).toFixed(1)}" text-anchor="middle" font-size="${fontPx.toFixed(1)}" ` +
-          `font-family="monospace" fill="${fg}" xml:space="preserve">${sub}</text>`
+          `font-family="monospace" fill="${fill}" xml:space="preserve">${escapeXml(s)}</text>`
         );
+        if (opts.theme === "dark") {
+          // The cell colours are the same in both themes and mostly pale: light letters vanish on them.
+          if (onColor.trim()) letters(onColor, THEMES.light.fg);
+          if (onBackground.trim()) letters(onBackground, fg);
+        } else letters(seq.slice(c0, c1).toUpperCase().replace(/[.~ ]/g, "-"), fg);
       }
     }
 

@@ -110,6 +110,13 @@ describe("figure details (ALI-R1-09, ALI-R1-25)", () => {
       expect(alignmentToSVG(ROWS, { ...o, scheme: "identity", theme, showKey: true }).svg).not.toContain("rgba(");
   });
 
+  it("puts dark letters on coloured cells in the dark theme, and changes nothing in the light one", () => {
+    const { svg } = alignmentToSVG([{ id: "a", seq: "MKX-" }], { ...base, theme: "dark" });
+    expect(svg).toMatch(/fill="#14181d" xml:space="preserve">MK {2}<\/text>/);
+    expect(svg).toMatch(/fill="#e6ebf1" xml:space="preserve"> {2}X-<\/text>/);
+    expect(alignmentToSVG([{ id: "a", seq: "MKX-" }], base).svg).toContain(">MKX-</text>");
+  });
+
   it("wraps a caption that is wider than the figure", () => {
     const caption = "a long statement of method ".repeat(12).trim();
     const { svg, width } = alignmentToSVG(ROWS, { ...base, caption });
