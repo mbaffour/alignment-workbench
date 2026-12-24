@@ -13,7 +13,6 @@ declare module "@biowasm/aioli" {
     reinit?: boolean;
   }
   export interface AioliConfig {
-    urlaioli?: string;
     printInterleaved?: boolean;
     callback?: (msg: unknown) => void;
     debug?: boolean;
@@ -22,18 +21,22 @@ declare module "@biowasm/aioli" {
     name: string;
     data: string | Blob | ArrayBuffer;
   }
-  export default class Aioli {
-    constructor(tools: string | AioliToolSpec | (string | AioliToolSpec)[], config?: AioliConfig);
+  /** With `printInterleaved: false`, `exec` resolves with both streams. */
+  export interface AioliCli {
     /** Mount files/blobs/URLs into the worker's virtual filesystem. Returns their paths. */
     mount(files: AioliFile[] | File[] | string[]): Promise<string[]>;
-    /** Run a shell-style command line; resolves with stdout. */
-    exec(command: string, args?: string[]): Promise<string>;
-    cat(path: string): Promise<string>;
+    exec(command: string, args?: string[]): Promise<{ stdout: string; stderr: string }>;
+    /** false when the file does not exist */
+    cat(path: string): Promise<string | false>;
+    close(): Promise<void>;
     ls(path: string): Promise<unknown>;
     download(path: string): Promise<string>;
     cd(path: string): Promise<void>;
     mkdir(path: string): Promise<boolean>;
   }
+  /** The constructor returns a promise of the client, not the client. */
+  const Aioli: { new (tools: string | AioliToolSpec | (string | AioliToolSpec)[], config?: AioliConfig): Promise<AioliCli> };
+  export default Aioli;
 }
 
 declare module "biomsa" {

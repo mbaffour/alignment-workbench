@@ -1,5 +1,55 @@
-import { describe, it, expect } from "vitest";
-import { recommendAligner, inputStats, WASM_ENGINES } from "./wasm";
+import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
+import { recommendAligner, inputStats, WASM_ENGINES, alignWithWasm, hasVendoredAssets } from "./wasm";
+
+const aioli = vi.hoisted(() => ({ tools: [] as any[], commands: [] as string[], closed: 0, output: ">a\nMK-\n>b\nMKT\n" as string | false }));
+// Like the real one: the constructor hands back a promise, and exec resolves with both streams.
+vi.mock("@biowasm/aioli", () => ({
+  default: class {
+    constructor(tools: any[]) {
+      aioli.tools = tools;
+      return Promise.resolve({
+        mount: async () => ["/shared/data/input.fa"],
+        exec: async (c: string) => { aioli.commands.push(c); return { stdout: "", stderr: "log\nout of memory\n" }; },
+        cat: async () => aioli.output,
+        close: async () => { aioli.closed++; },
+      }) as never;
+    }
+  },
+}));
+
+describe("running a WebAssembly aligner (ALI-R1-04)", () => {
+  const answer = (type: string, ok = true) =>
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok, headers: new Headers({ "content-type": type }) })));
+  beforeEach(() => { aioli.output = ">a\nMK-\n>b\nMKT\n"; aioli.commands = []; aioli.closed = 0; });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("waits for the client, runs the tool and closes the worker", async () => {
+    answer("text/javascript");
+    for (const tool of ["kalign", "muscle"] as const)
+      expect(await alignWithWasm(tool, ">a\nMK\n>b\nMKT\n")).toBe(aioli.output);
+    expect(aioli.commands).toEqual(["kalign -i input.fa -o output.afa -f fasta", "muscle -in input.fa -out output.afa"]);
+    expect(aioli.closed).toBe(2);
+    expect(aioli.tools[0].urlPrefix).toMatch(/vendor\/biowasm\/muscle\/3\.8\.1551$/);
+  });
+
+  it("does not take a web page for a hosted copy of the program", async () => {
+    answer("text/html; charset=utf-8");
+    expect(await hasVendoredAssets()).toBe(false);
+    await alignWithWasm("kalign", ">a\nMK");
+    expect(aioli.tools[0].urlPrefix).toBeUndefined();
+    answer("application/javascript");
+    expect(await hasVendoredAssets()).toBe(true);
+    answer("application/javascript", false);
+    expect(await hasVendoredAssets()).toBe(false);
+  });
+
+  it("reports the tool's own last words when it writes no alignment", async () => {
+    answer("text/html");
+    aioli.output = false;
+    await expect(alignWithWasm("kalign", ">a\nMK")).rejects.toThrow(/Kalign 3 produced no alignment \("out of memory"\)/);
+    expect(aioli.closed).toBe(1);
+  });
+});
 
 /**
  * The recommender is a deterministic rule table over cheap statistics (SOUL.md §8).

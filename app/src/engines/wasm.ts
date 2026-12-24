@@ -12,8 +12,8 @@
  *     MAFFT is offered through EMBL-EBI instead, where the real pipeline runs.
  *
  * Everything runs in a Web Worker with a virtual filesystem; sequence data never leaves
- * the browser. Assets are served from /vendor/biowasm/ when vendored (see
- * `npm run vendor:biowasm`), falling back to the public CDN.
+ * the browser. The tools are served from /vendor/biowasm/ when vendored (see
+ * `npm run vendor:biowasm`), and downloaded from biowasm.com otherwise.
  */
 
 export type WasmTool = "kalign" | "muscle";
@@ -62,7 +62,8 @@ export async function hasVendoredAssets(): Promise<boolean> {
   if (typeof fetch === "undefined") return false;
   try {
     const res = await fetch(`${vendoredBase()}kalign/3.3.1/kalign.js`, { method: "HEAD" });
-    return res.ok;
+    // A single-page server (Vite's included) answers any missing path with its HTML page.
+    return res.ok && !/text\/html/i.test(res.headers.get("content-type") ?? "");
   } catch {
     return false;
   }
@@ -90,10 +91,13 @@ export async function alignWithWasm(
 
   const useVendored = !opts.forceCdn && (await hasVendoredAssets());
   opts.onProgress?.(
-    `Loading ${info.label} (${useVendored ? "local copy" : "downloading, first run only"})…`
+    `Loading ${info.label} (${useVendored ? "local copy" : "downloading the program from biowasm.com"})…`
   );
 
-  const cli = new Aioli(
+  // The constructor returns a promise. Without the await, `cli.mount` does not exist and
+  // both engines failed on every run (ALI-R1-04). The worker itself is inside the npm
+  // package, so only the tool's own files need a location.
+  const cli = await new Aioli(
     [
       {
         tool: info.id,
@@ -101,35 +105,33 @@ export async function alignWithWasm(
         ...(useVendored ? { urlPrefix: `${vendoredBase()}${info.id}/${info.version}` } : {}),
       },
     ],
-    { ...(useVendored ? { urlaioli: `${vendoredBase()}aioli/3.2.1` } : {}), printInterleaved: false }
+    { printInterleaved: false }
   );
 
-  opts.onProgress?.(`Running ${info.label}…`);
-  await cli.mount([{ name: "input.fa", data: fasta }]);
-
-  const command =
-    tool === "kalign"
-      ? "kalign -i input.fa -o output.afa -f fasta"
-      : "muscle -in input.fa -out output.afa";
-
-  const stdout = await cli.exec(command);
-  let out = "";
   try {
-    out = await cli.cat("output.afa");
-  } catch {
-    /* some builds write to stdout instead */
-  }
-  if (!out || !out.includes(">")) {
-    if (typeof stdout === "string" && stdout.includes(">")) out = stdout;
-  }
-  if (!out || !out.includes(">"))
-    throw new Error(
-      `${info.label} produced no alignment. The input may be too large for single-threaded ` +
-        `WebAssembly — try the built-in aligner for a quick result, or send the job to EMBL-EBI.`
-    );
+    opts.onProgress?.(`Running ${info.label}…`);
+    await cli.mount([{ name: "input.fa", data: fasta }]);
 
-  opts.onProgress?.(`${info.label} finished.`);
-  return out;
+    const command =
+      tool === "kalign"
+        ? "kalign -i input.fa -o output.afa -f fasta"
+        : "muscle -in input.fa -out output.afa";
+
+    const { stdout, stderr } = await cli.exec(command);
+    let out: string | false = await cli.cat("output.afa"); // false when the file was not written
+    if (!out || !out.includes(">")) out = stdout; // some builds write to stdout instead
+    if (!out.includes(">"))
+      throw new Error(
+        `${info.label} produced no alignment${stderr.trim() ? ` ("${stderr.trim().split("\n").pop()!.slice(0, 120)}")` : ""}. ` +
+          `The input may be too large for single-threaded WebAssembly: try ${tool === "kalign" ? "MUSCLE" : "Kalign"} or the ` +
+          `built-in aligner, or send the job to EMBL-EBI.`
+      );
+    opts.onProgress?.(`${info.label} finished.`);
+    return out;
+  } finally {
+    // Each run starts its own worker, with the tool's memory; let it go.
+    void cli.close();
+  }
 }
 
 /**
