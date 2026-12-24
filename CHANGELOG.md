@@ -2,6 +2,29 @@
 
 All notable changes to alignment-workbench are documented here.
 
+## [0.2.1] — 2026-12-24 (improvement loop, round 2, branch `claude/loop-2026-12`)
+
+### Numbers change
+
+- Numbers change: **`* : .` conservation symbols, `msa-lite.html`** (screen, figure and `.aln` export). A column with a
+  gap is now blank, as in Clustal and SOUL.md §9.7; the gaps used to be ignored, so a column with K in one sequence and
+  gaps in four was marked `:`, "strongly similar". Example, the built-in five globins (155 columns): 11 of the 17
+  gapped columns had a symbol, among them 150 to 155, and none has now; `:` goes from 36 to 29 columns and `.` from 25 to
+  21. `*` (25 columns) and columns without gaps are unchanged. The legend key says what a blank means. (ALI-V1-02)
+
+### Fixed
+
+- **Phylip files could load as wrong sequences without a warning, both versions.** When names fill all ten columns with
+  letters ("Arabidopsi"), a sequential file can also add up as an interleaved one, with names read as residues, and the
+  reverse. Both readings are now worked out. If they differ, the file is read the way its line breaks, indentation and
+  blank lines show, with a warning; if those fit both, it is refused and nothing is loaded. (ALI-V1-01)
+
+### Changed
+
+- Large alignments (over 20 000 cells) in `/app` redraw about 2.5 to 6 times faster than in 0.2.0: rows in view are drawn first, rows
+  scrolled to as they appear, and the rest within a few seconds. Exports always hold every row and are byte-identical
+  to before. (ALI-R1-22)
+
 ## [0.2.0] — 2026-12-24 (improvement loop, branch `claude/loop-2026-12`)
 
 `LOOP-2026-12.md` lists every finding with its status, timings, and what could not be verified.
