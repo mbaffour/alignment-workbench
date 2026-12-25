@@ -38,6 +38,25 @@ export interface FoldResult {
 
 export type ProgressFn = (message: string) => void;
 
+/**
+ * Asked before any sequence leaves this machine (AW-9).
+ *
+ * Path A sends only an MD5 checksum, which the README describes accurately. Path B POSTs
+ * the **full ungapped sequence** to a third party, and used to do so with no confirmation
+ * beyond a static blurb in the panel — while the README promised "a one-line statement of
+ * what is being sent where, shown before it happens". Returning false cancels; nothing
+ * is sent.
+ */
+export type ConsentFn = (request: EsmFoldConsentRequest) => boolean | Promise<boolean>;
+
+export interface EsmFoldConsentRequest {
+  endpoint: string;
+  operator: string;
+  residues: number;
+}
+
+export const ESMFOLD_OPERATOR = "Meta AI (ESM Atlas)";
+
 /* ── ESMFold service limits, all measured against the live endpoint ───────── */
 export const ESMFOLD_MAX_AA = 400;
 /** The 20 standard amino acids plus B, J, X, Z. U (selenocysteine) and O are rejected (HTTP 422). */
@@ -127,7 +146,11 @@ export async function fetchAlphaFold(accession: string, progress?: ProgressFn): 
  * triggers a preflight and the browser blocks a call the server would have answered.
  * This is the single most common reason integrations "mysteriously" fail.
  */
-export async function foldWithESMFold(seq: string, progress?: ProgressFn): Promise<FoldResult> {
+export async function foldWithESMFold(
+  seq: string,
+  progress?: ProgressFn,
+  consent?: ConsentFn
+): Promise<FoldResult> {
   const clean = seq.toUpperCase();
 
   if (clean.length === 0) throw new Error("Sequence is empty.");
@@ -141,6 +164,12 @@ export async function foldWithESMFold(seq: string, progress?: ProgressFn): Promi
       "ESMFold accepts only the 20 standard amino acids plus B, J, X and Z. " +
         "This sequence contains other characters (U and O are rejected)."
     );
+
+  // Ask BEFORE the fetch, not in the status line written immediately above it.
+  if (consent) {
+    const ok = await consent({ endpoint: ESMFOLD_URL, operator: ESMFOLD_OPERATOR, residues: clean.length });
+    if (!ok) throw new Error("Cancelled — nothing was sent. No precomputed model was available for this sequence.");
+  }
 
   const estimate = clean.length < 150 ? "a few seconds" : "roughly 15–30 seconds";
   progress?.(`No precomputed model. Folding ${clean.length} aa with ESMFold — ${estimate}…`);
@@ -179,16 +208,35 @@ export async function foldWithESMFold(seq: string, progress?: ProgressFn): Promi
  * The public entry point. Tries the precomputed path, then predicts.
  * `header` is the FASTA header/id; `seq` must be the UNGAPPED row sequence.
  */
-export async function foldSequence(header: string, seq: string, progress?: ProgressFn): Promise<FoldResult> {
+export async function foldSequence(
+  header: string,
+  seq: string,
+  progress?: ProgressFn,
+  consent?: ConsentFn
+): Promise<FoldResult> {
   const clean = seq.replace(/[-.~\s]/g, "").toUpperCase();
 
   // ── Path A: precomputed AlphaFold model
   try {
-    const accession = sniffAccession(header) ?? (await accessionFromSequence(clean, progress));
+    // An accession sniffed out of a FASTA header is a *claim*, not a fact: a row headed
+    // sp|P69905|HBA_HUMAN may carry an engineered variant, a trimmed construct or a
+    // different isoform, and fetching the wild-type model for it silently corrupts every
+    // overlay (AW-6). The MD5 path is exact by construction; the header path is checked
+    // against the row's own residues here, before the model is ever trusted.
+    const sniffed = sniffAccession(header);
+    const accession = sniffed ?? (await accessionFromSequence(clean, progress));
     if (accession) {
       const hit = await fetchAlphaFold(accession, progress);
-      if (hit) return hit;
-      progress?.(`AlphaFold DB has no model for ${accession}.`);
+      if (hit && modelOffset(hit.meta.canonicalSequence, clean) === null) {
+        progress?.(
+          `The AlphaFold model for ${accession} does not contain this row's sequence — ` +
+            `the header's accession does not match the residues. Predicting instead…`
+        );
+      } else if (hit) {
+        return hit;
+      } else {
+        progress?.(`AlphaFold DB has no model for ${accession}.`);
+      }
     }
   } catch (err) {
     // A lookup failure must never block prediction — degrade to Path B.
@@ -196,7 +244,7 @@ export async function foldSequence(header: string, seq: string, progress?: Progr
   }
 
   // ── Path B: predict it
-  return foldWithESMFold(clean, progress);
+  return foldWithESMFold(clean, progress, consent);
 }
 
 /**
@@ -204,13 +252,41 @@ export async function foldSequence(header: string, seq: string, progress?: Progr
  *
  * ESMFold models are numbered 1..L of exactly the sequence submitted → offset 0.
  * AlphaFold models are numbered in UniProt numbering of the FULL CANONICAL sequence,
- * so a fragment, isoform or trimmed row has a non-zero offset. Always reconcile against
- * the canonical sequence before trusting residue numbers.
+ * so a fragment, isoform or trimmed row has a non-zero offset.
+ *
+ * Returns **null** when our row is not a substring of the canonical sequence — i.e. the
+ * reconciliation failed and there is no honest offset to report (AW-6). It used to
+ * return 0 in that case, the same value a perfect match returns, so every consumer's
+ * `resi = pos + 1 + offset` and inverse `colAt(row, resi - 1 - offset)` silently
+ * produced a wrong column↔residue correspondence: conservation painting, the column
+ * highlight, the CA-deviation colouring and the RMSD pairs all quietly off at once.
+ * As this repository's own README puts it, that "presents as 'the colours look slightly
+ * wrong', which nobody catches".
  */
-export function modelOffset(canonical: string | undefined, ours: string): number {
+export function modelOffset(canonical: string | undefined, ours: string): number | null {
   if (!canonical || canonical === ours) return 0;
   const i = canonical.indexOf(ours);
-  return i > 0 ? i : 0;
+  return i >= 0 ? i : null;
+}
+
+/**
+ * modelOffset, with the failure turned into an error the UI can show.
+ * Callers that have a structure in hand and need to map it to a row use this.
+ */
+export function requireModelOffset(res: FoldResult, ours: string, rowLabel: string): number {
+  const off = modelOffset(res.meta.canonicalSequence, ours);
+  if (off !== null) return off;
+  return failMismatch(rowLabel, res.meta.accession);
+}
+
+function failMismatch(rowLabel: string, accession?: string): never {
+  throw new Error(
+    `The model fetched for "${rowLabel}"${accession ? ` (${accession})` : ""} does not contain ` +
+      `this row's sequence, so its residue numbering cannot be reconciled with the alignment. ` +
+      `This usually means the accession in the FASTA header belongs to a different isoform, a ` +
+      `construct or a variant. Remove the accession from the header to fold this sequence ` +
+      `directly instead.`
+  );
 }
 
 /** Confidence band for a pLDDT value, rescaling ESMFold's 0–1 to 0–100 first. */

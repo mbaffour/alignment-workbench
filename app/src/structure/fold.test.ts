@@ -1,8 +1,11 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { md5 } from "./md5";
 import {
   sniffAccession,
   modelOffset,
+  requireModelOffset,
+  foldWithESMFold,
+  ESMFOLD_OPERATOR,
   plddtBand,
   plddtByResidue,
   ESMFOLD_ALPHABET,
@@ -65,8 +68,37 @@ describe("modelOffset — AlphaFold numbering reconciliation", () => {
     expect(modelOffset(HBA_HUMAN, fragment)).toBe(20);
   });
 
-  it("falls back to zero when the fragment is not found", () => {
-    expect(modelOffset(HBA_HUMAN, "WWWWWWWWWW")).toBe(0);
+  it("is zero when our row is a prefix of the canonical sequence", () => {
+    expect(modelOffset(HBA_HUMAN, HBA_HUMAN.slice(0, 40))).toBe(0);
+  });
+
+  it("returns null rather than a plausible zero when the row is not in the model (AW-6)", () => {
+    // Returning 0 here is indistinguishable from a perfect match, and every consumer
+    // then computes resi = pos + 1 + offset against the wrong numbering.
+    expect(modelOffset(HBA_HUMAN, "WWWWWWWWWW")).toBeNull();
+    // A single engineered substitution is enough to miss — which is correct.
+    const variant = "W" + HBA_HUMAN.slice(1);
+    expect(modelOffset(HBA_HUMAN, variant)).toBeNull();
+  });
+});
+
+describe("requireModelOffset — refusing to map a mismatched model (AW-6)", () => {
+  const result = (canonicalSequence: string, accession = "P69905") =>
+    ({ pdbText: "", source: "afdb", plddtScale: 100, provenance: "", meta: { accession, canonicalSequence } }) as any;
+
+  it("returns the offset when the reconciliation succeeds", () => {
+    expect(requireModelOffset(result(HBA_HUMAN), HBA_HUMAN.slice(20, 80), "row")).toBe(20);
+  });
+
+  it("throws an explanation naming the row and the accession when it fails", () => {
+    expect(() => requireModelOffset(result(HBA_HUMAN), "WWWWWWWWWW", "sp|P69905|HBA_HUMAN"))
+      .toThrow(/does not contain/);
+    expect(() => requireModelOffset(result(HBA_HUMAN), "WWWWWWWWWW", "sp|P69905|HBA_HUMAN"))
+      .toThrow(/P69905/);
+  });
+
+  it("allows an ESMFold result, which carries no canonical sequence", () => {
+    expect(requireModelOffset({ meta: {} } as any, "WWWW", "row")).toBe(0);
   });
 });
 
@@ -126,5 +158,45 @@ describe("ESMFold input guards", () => {
   it("knows the hard length limit", () => {
     expect(ESMFOLD_MAX_AA).toBe(400);
     expect(HBA_HUMAN.length).toBeLessThan(ESMFOLD_MAX_AA); // globins fold fine
+  });
+});
+
+describe("ESMFold consent gate (AW-9)", () => {
+  const SEQ = "MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQ";
+
+  it("does not fetch when consent is refused, and says nothing was sent", async () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal("fetch", fetchSpy);
+    await expect(foldWithESMFold(SEQ, undefined, () => false))
+      .rejects.toThrow(/nothing was sent/i);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
+  it("asks before sending, with the endpoint, operator and residue count", async () => {
+    const seen: any[] = [];
+    vi.stubGlobal("fetch", vi.fn());
+    await expect(foldWithESMFold(SEQ, undefined, (r) => { seen.push(r); return false; })).rejects.toThrow();
+    expect(seen).toHaveLength(1);
+    expect(seen[0].residues).toBe(SEQ.length);
+    expect(seen[0].operator).toBe(ESMFOLD_OPERATOR);
+    expect(seen[0].endpoint).toMatch(/^https:\/\/api\.esmatlas\.com\//);
+    vi.unstubAllGlobals();
+  });
+
+  it("proceeds to the request once consent is given", async () => {
+    const fetchSpy = vi.fn().mockResolvedValue({ ok: true, status: 200, text: async () => "ATOM" });
+    vi.stubGlobal("fetch", fetchSpy);
+    const res = await foldWithESMFold(SEQ, undefined, () => true);
+    expect(fetchSpy).toHaveBeenCalledOnce();
+    expect(res.source).toBe("esmfold");
+    expect(res.plddtScale).toBe(1);
+    vi.unstubAllGlobals();
+  });
+
+  it("rejects an over-length sequence BEFORE asking, so nothing is offered that cannot be sent", async () => {
+    const consent = vi.fn();
+    await expect(foldWithESMFold("A".repeat(ESMFOLD_MAX_AA + 1), undefined, consent)).rejects.toThrow(/limit/);
+    expect(consent).not.toHaveBeenCalled();
   });
 });

@@ -1,7 +1,7 @@
 /**
  * Vendor the biowasm assets into public/vendor/biowasm/ (SOUL.md §8, Tier 2).
  *
- * Why vendor at all: relying on cdn.biowasm.com means the app fetches multi-megabyte
+ * Why vendor at all: relying on biowasm.com means the app fetches multi-megabyte
  * WebAssembly from a third party at runtime, so it is neither offline-capable nor
  * self-contained, and a CDN outage takes the aligners down. Self-hosting fixes both.
  *
@@ -20,12 +20,10 @@ import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const OUT = join(HERE, "..", "public", "vendor", "biowasm");
-const CDN = "https://cdn.biowasm.com/v3";
+const CDN = "https://biowasm.com/cdn/v3";
 
-// tool/version → the files Aioli needs. Keep these pinned; do not track "latest".
+// tool/version → the files each tool needs (Aioli and its worker are in the npm package). Keep these pinned; do not track "latest".
 const ASSETS = [
-  "aioli/3.2.1/aioli.js",
-  "aioli/3.2.1/aioli.worker.js",
   "kalign/3.3.1/kalign.js",
   "kalign/3.3.1/kalign.wasm",
   "muscle/3.8.1551/muscle.js",
@@ -42,8 +40,9 @@ async function grab(rel) {
   process.stdout.write(`  fetch  ${rel} … `);
   try {
     const res = await fetch(url);
-    if (!res.ok) {
-      console.log(`FAILED (HTTP ${res.status})`);
+    const html = /text\/html/i.test(res.headers.get("content-type") ?? "");
+    if (!res.ok || html) {
+      console.log(`FAILED (HTTP ${res.status}${html ? ", a web page, not the file" : ""})`);
       return false;
     }
     const buf = Buffer.from(await res.arrayBuffer());
@@ -67,6 +66,7 @@ if (ok < ASSETS.length) {
     "\nSome assets could not be fetched (offline?). The app still runs: it falls back to\n" +
       "the public CDN, and the built-in pure-JS aligner always works with no assets at all."
   );
-  process.exit(0);
+  // Fail, so a deploy says so. The workflow step is allowed to fail; the site then still works.
+  process.exit(1);
 }
 console.log("Done. The WASM aligners now work offline.");

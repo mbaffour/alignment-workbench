@@ -209,3 +209,40 @@ describe("scale registry", () => {
     }
   });
 });
+
+describe("Bjellqvist set against Biopython (ALI-R1-08)", () => {
+  // Bio.SeqUtils.IsoelectricPoint, Biopython 1.85: pi() and charge_at_pH(7.4). Between them the
+  // sequences start with every residue that has its own N-terminal value, start with some that
+  // do not, and end in D, E and neither.
+  const HBB = "MVHLTPEEKSAVTALWGKVNVDEVGGEALGRLLVVYPWTQRFFESFGDLSTPDAVMGNPKVKAHGKKVLGAFSDGLAHLDN" +
+    "LKGTFATLSELHCDKLHVDPENFRLLGNVLVCVLAHHFGKEFTPPVQAAYQKVVAGVANALAHKYH";
+  const MYG = "MGLSDGEWQLVLNVWGKVEADIPGHGQEVLIRLFKGHPETLEKFDKFKHLKSEDEMKASEDLKKHGATVLTALGGILKKKG" +
+    "HHEAEIKPLAQSHATKHKIPVKYLEFISECIIQVLQSKHPGDFGADAQGAMNKALELFRKDMASNYKELGFQG";
+  const ref: [string, number, number][] = [
+    [HBA_HUMAN, 8.7169, 1.5996], [HBB, 6.7445, -1.4575], [MYG, 7.1369, -0.4459],
+    ["GAKDEHR", 6.752, -0.4069], ["SAKRHLD", 8.4882, 0.289], ["TKKCYEE", 5.9512, -0.8193],
+    ["WHKRAG", 11.0008, 1.5915], ["INGAR", 9.75, 0.5574], ["EAAKLVF", 6.1007, -0.3351], ["AKLVFM", 8.7951, 0.6053],
+    ["VAKDEHKG", 6.7216, -0.4437],
+  ];
+  it("gives the same pI and net charge", () => {
+    for (const [seq, pI, q] of ref) {
+      expect(Math.abs(isoelectricPoint(seq, PKA_SETS.Bjellqvist) - pI)).toBeLessThan(0.01);
+      expect(netCharge(seq, 7.4, PKA_SETS.Bjellqvist)).toBeCloseTo(q, 3);
+    }
+    // Biopython's pI search does not go below 4.05, so only the charge can be compared here.
+    expect(netCharge("PEPTIDE", 7.4, PKA_SETS.Bjellqvist)).toBeCloseTo(-3.0939, 3);
+  });
+  it("leaves the default set alone", () => {
+    expect(PKA_SETS.EMBOSS.ntermBy).toBeUndefined();
+    expect(isoelectricPoint("AAAAA", PKA_SETS.EMBOSS)).toBeCloseTo(6.1, 3);
+  });
+});
+
+describe("residues without a value (ALI-R1-24)", () => {
+  it("are NaN, not 0, when nothing in the window has one", () => {
+    expect(windowedScale("X", VOLUME, 1)[0]).toBeNaN();
+    expect(windowedScale("XXXG", VOLUME, 3)[0]).toBeNaN();
+    expect(windowedScale("XXXG", VOLUME, 3)[2]).toBeCloseTo(60.1);
+    expect(gcContent("--", 5)[0]).toBeNaN();
+  });
+});

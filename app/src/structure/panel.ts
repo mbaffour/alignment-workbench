@@ -6,21 +6,26 @@
  *   kabsch.ts  — superposition, TM-score, PDB coordinate transforms
  *   coordmap   — turns shared alignment columns into matched residue pairs
  *
- * The viewer itself is 3Dmol.js, lazy-loaded from a CDN only when the user opens the
- * panel, so nobody pays for it otherwise. Mol* is the richer engine but its superposition
- * API is bundler-only and heavyweight; since we own the superposition maths in kabsch.ts
- * (and test it against known rotations), 3Dmol is the lighter, proven choice for display.
+ * The viewer itself is 3Dmol.js (Rego & Koes 2015), **bundled from npm** and lazy-loaded
+ * as its own chunk only when the user opens the panel, so nobody pays for it otherwise
+ * and no third-party CDN is contacted (AW-7). It used to be fetched from jsDelivr while
+ * the README's privacy table promised local-only assets; a privacy table is the one
+ * document that has to be exactly true, so the code moved to match it rather than the
+ * other way round.
+ *
+ * Mol* is the richer engine but its superposition API is bundler-only and heavyweight;
+ * since we own the superposition maths in kabsch.ts (and test it against known
+ * rotations), 3Dmol is the lighter, proven choice for display.
  */
 
 import type { CoordMap } from "../coords/coordmap";
-import { foldSequence, modelOffset, type FoldResult } from "./fold";
+import { foldSequence, plddtByResidue, requireModelOffset, type ConsentFn, type FoldResult } from "./fold";
 import {
-  superposePairs, applyTransform, tmScore, interpretTmScore,
+  superposePairs, applyTransform, tmScoreBothWays, interpretTmScore,
   caCoordinates, transformPdb, type Vec3,
 } from "./kabsch";
-import { viridis, diverging } from "../render/svg";
+import { viridis, diverging } from "../render/colors";
 
-const THREE_DMOL_URL = "https://cdn.jsdelivr.net/npm/3dmol@2.4.2/build/3Dmol-min.js";
 /** Residues below this model confidence are left out of the fit — disordered tails are floppy. */
 export const PLDDT_CUTOFF = 70;
 
@@ -32,7 +37,14 @@ export interface LoadedStructure extends FoldResult {
 
 export interface ComparisonResult {
   rmsd: number;
+  /**
+   * TM-score normalised by the reference chain's length. A lower bound on TM-align's
+   * number, not TM-align itself: the superposition is a least-squares fit to the columns
+   * the *alignment* pairs up, not the fit that maximises TM-score (AW-15).
+   */
   tm: number;
+  /** The other asymmetric normalisation, by the comparison chain's length. */
+  tmByB: number;
   pairs: number;
   excluded: number;
   /** column → Cα deviation in Å after superposition */
@@ -47,29 +59,31 @@ export type StructureColorMode = "conservation" | "plddt" | "deviation" | "plain
 
 let viewerLib: any = null;
 
+/**
+ * Load the bundled viewer. The dynamic import is what keeps it out of the initial
+ * payload; it resolves from this origin, so it works offline and behind a firewall.
+ */
 async function load3Dmol(): Promise<any> {
   if (viewerLib) return viewerLib;
-  if ((window as any).$3Dmol) return (viewerLib = (window as any).$3Dmol);
-  await new Promise<void>((resolve, reject) => {
-    const s = document.createElement("script");
-    s.src = THREE_DMOL_URL;
-    s.onload = () => resolve();
-    s.onerror = () => reject(new Error("Could not load the 3D viewer — this part needs an internet connection."));
-    document.head.appendChild(s);
-  });
-  return (viewerLib = (window as any).$3Dmol);
+  const mod: any = await import("3dmol/build/3Dmol-min.js");
+  const lib = mod?.default ?? mod ?? (globalThis as any).$3Dmol;
+  if (!lib?.createViewer) throw new Error("The bundled 3D viewer failed to initialise.");
+  return (viewerLib = lib);
 }
 
-/** Per-residue pLDDT read from a PDB B-factor column, rescaled to 0–100. */
-export function plddtByResidue(pdbText: string, scale: 1 | 100): Map<number, number> {
-  const out = new Map<number, number>();
-  for (const line of pdbText.split("\n")) {
-    if (!line.startsWith("ATOM") || line.slice(12, 16).trim() !== "CA") continue;
-    const resi = parseInt(line.slice(22, 26).trim(), 10);
-    const b = parseFloat(line.slice(60, 66).trim());
-    if (Number.isFinite(resi) && Number.isFinite(b)) out.set(resi, scale === 1 ? b * 100 : b);
+/** Credit line for the viewer, shown in the About panel and any structure export. */
+export const THREE_DMOL_CITATION =
+  "3Dmol.js 2.4.2 (N. Rego & D. Koes, Bioinformatics 2015) — bundled, BSD-3-Clause";
+
+/**
+ * A structure arrived after the alignment it was asked for had been replaced. Thrown
+ * instead of showing it: the panel would label the old sequence's model with a new name.
+ */
+export class SupersededError extends Error {
+  constructor() {
+    super("The alignment changed while the structure was loading, so that structure was discarded. Ask for it again.");
+    this.name = "SupersededError";
   }
-  return out;
 }
 
 /**
@@ -83,8 +97,19 @@ export class StructurePanel {
   secondary: LoadedStructure | null = null;
   comparison: ComparisonResult | null = null;
   colorMode: StructureColorMode = "conservation";
+  /** Asked before any sequence is POSTed to ESMFold (AW-9). */
+  consent: ConsentFn | undefined;
+
+  /** Counts requests and clears; a request that is no longer the latest must not draw. */
+  private epoch = 0;
 
   constructor(private container: HTMLElement) {}
+
+  /** Start a request. The returned check throws once something newer has replaced it. */
+  private begin(): () => void {
+    const mine = ++this.epoch;
+    return () => { if (mine !== this.epoch) throw new SupersededError(); };
+  }
 
   /** Fetch or predict a structure for one alignment row and display it alone. */
   async show(
@@ -95,12 +120,15 @@ export class StructurePanel {
     map: CoordMap,
     onProgress?: (m: string) => void
   ): Promise<LoadedStructure> {
+    const check = this.begin();
     const $3Dmol = await load3Dmol();
-    const res = await foldSequence(id, ungappedSeq, onProgress);
+    check();
+    const res = await foldSequence(id, ungappedSeq, (m) => { check(); onProgress?.(m); }, this.askWhileCurrent(check));
+    check();
     const st: LoadedStructure = {
       ...res,
       row,
-      offset: modelOffset(res.meta.canonicalSequence, ungappedSeq),
+      offset: requireModelOffset(res, ungappedSeq, id),
     };
     this.primary = st;
     this.secondary = null;
@@ -113,6 +141,18 @@ export class StructurePanel {
     this.viewer.zoomTo();
     this.viewer.render();
     return st;
+  }
+
+  /** Never let a request that has been replaced go on to send a sequence. */
+  private askWhileCurrent(check: () => void): ConsentFn | undefined {
+    const ask = this.consent;
+    if (!ask) return undefined;
+    return async (req) => {
+      check();
+      const ok = await ask(req);
+      check();
+      return ok;
+    };
   }
 
   /**
@@ -130,15 +170,21 @@ export class StructurePanel {
     onProgress?: (m: string) => void
   ): Promise<ComparisonResult> {
     if (rowA === rowB) throw new Error("Pick two different sequences to compare.");
+    const check = this.begin();
+    const consent = this.askWhileCurrent(check);
+    const progress = (m: string) => { check(); onProgress?.(m); };
     const $3Dmol = await load3Dmol();
+    check();
 
     let ref = this.primary;
     if (!ref || ref.row !== rowA) {
-      const r = await foldSequence(idA, seqA, (m) => onProgress?.(`Reference: ${m}`));
-      ref = { ...r, row: rowA, offset: modelOffset(r.meta.canonicalSequence, seqA) };
+      const r = await foldSequence(idA, seqA, (m) => progress(`Reference: ${m}`), consent);
+      check();
+      ref = { ...r, row: rowA, offset: requireModelOffset(r, seqA, idA) };
     }
-    const r2 = await foldSequence(idB, seqB, (m) => onProgress?.(`Comparison: ${m}`));
-    const mob: LoadedStructure = { ...r2, row: rowB, offset: modelOffset(r2.meta.canonicalSequence, seqB) };
+    const r2 = await foldSequence(idB, seqB, (m) => progress(`Comparison: ${m}`), consent);
+    check();
+    const mob: LoadedStructure = { ...r2, row: rowB, offset: requireModelOffset(r2, seqB, idB) };
 
     onProgress?.("Superposing on shared alignment columns…");
     const caA = caCoordinates(ref.pdbText);
@@ -168,7 +214,7 @@ export class StructurePanel {
 
     const sup = superposePairs(ptsB, ptsA);
     const fitted = ptsB.map((p) => applyTransform(p, sup.rotation, sup.translation));
-    const tm = tmScore(fitted, ptsA, map.seqLen(rowA));
+    const tms = tmScoreBothWays(fitted, ptsA, map.seqLen(rowA), map.seqLen(rowB));
 
     const deviation = new Map<number, number>();
     let maxDeviation = 0;
@@ -182,9 +228,9 @@ export class StructurePanel {
     this.primary = ref;
     this.secondary = mob;
     this.comparison = {
-      rmsd: sup.rmsd, tm, pairs: sup.pairs, excluded,
+      rmsd: sup.rmsd, tm: tms.byA, tmByB: tms.byB, pairs: sup.pairs, excluded,
       deviation, maxDeviation: maxDeviation || 1, rowA, rowB,
-      verdict: interpretTmScore(tm),
+      verdict: interpretTmScore(tms.byA),
     };
 
     if (!this.viewer) this.viewer = $3Dmol.createViewer(this.container, { backgroundColor: "white" });
@@ -252,6 +298,7 @@ export class StructurePanel {
   }
 
   clear(): void {
+    this.epoch++; // anything still loading belongs to the previous alignment
     this.primary = null;
     this.secondary = null;
     this.comparison = null;

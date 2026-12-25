@@ -1491,7 +1491,7 @@ and background distribution q, with mixing parameter λ = 0.5:
 
 These sum to **1.002 as published — renormalize to exactly 1.0 at load** or the divergence is subtly biased.
 
-**Background for nucleotides:** default to the alignment's own global composition (empirical), which correctly handles AT-rich or GC-rich datasets; fall back to uniform `0.25` each if the alignment is degenerate. Always name the active background in the UI (`background: BLOSUM62` / `background: empirical (GC 61%)`).
+**Background for nucleotides:** uniform `0.25` for each of A, C, G, T, with U read as T. (Amended December 2026: this said "the alignment's own composition". An empirical background scores an invariant alignment of one base as 0, and makes the same column score differently in two alignments.) Every invariant column scores `0.5488`. Always name the active background in the UI (`background BLOSUM62` / `background 0.25 per base, U read as T`).
 
 **Pipeline, in this exact order** (order matters and must be documented, because reimplementations are never bit-identical to the reference script):
 
@@ -1597,7 +1597,7 @@ Verify this table against Jalview's `ResidueProperties` at implementation time b
 | **Strong** (`:`) — Gonnet PAM250 score > 0.5 | `STA` `NEQK` `NHQK` `NDEQ` `QHRK` `MILV` `MILF` `HY` `FYW` |
 | **Weak** (`.`) — score ≤ 0.5 | `CSA` `ATV` `SAG` `STNK` `STPA` `SGND` `SNDEQK` `NDEQHK` `NEQHRK` `FVLIM` `HFY` |
 
-Rule: a column earns `:` if there exists **at least one** strong group containing every non-gap residue present. Any gap in the column ⇒ blank by Clustal convention; we keep that default and expose an `ignoreGaps` toggle. The symbol row is exported verbatim in Clustal `.aln` output and rendered as a figure track.
+Rule: a column earns `:` if there exists **at least one** strong group containing every non-gap residue present. Any gap in the column ⇒ blank by Clustal convention; we keep that default and expose an `ignoreGaps` toggle. The symbol row is exported verbatim in Clustal `.aln` output and rendered as a figure track. For DNA and RNA only `*` is used (amended December 2026: the groups are of amino acids, and ClustalW 2.1 itself leaves an A/T or A/G column blank).
 
 ### 9.8 Consensus sequence
 
@@ -1939,8 +1939,8 @@ Net charge of a sequence:
 
 | Group | Type | **EMBOSS** (default) | **Bjellqvist / Expasy** | **Lehninger** |
 |---|---|---|---|---|
-| N-terminus | basic | **8.6** | 8.6 † | 8.6 † |
-| C-terminus | acidic | **3.6** | 3.6 † | 3.6 † |
+| N-terminus | basic | **8.6** | 7.5 † | 8.6 ‡ |
+| C-terminus | acidic | **3.6** | 3.55 † | 3.6 ‡ |
 | D — Asp | acidic | **3.9** | 4.05 | 3.65 |
 | E — Glu | acidic | **4.1** | 4.45 | 4.25 |
 | H — His | basic | **6.5** | 5.98 | 6.0 |
@@ -1949,7 +1949,9 @@ Net charge of a sequence:
 | K — Lys | basic | **10.8** | 10.0 | 10.53 |
 | R — Arg | basic | **12.5** | 12.0 | 12.48 |
 
-† **Gotcha, state it in the UI.** Only the EMBOSS set publishes terminal pKa values that we use as-is. Bjellqvist's published method uses **N-terminal pKa values that depend on the identity of the first residue**; we do not model that. When the user selects Bjellqvist or Lehninger we apply the EMBOSS terminal values and label the scale `"Bjellqvist side chains + EMBOSS termini"`. Expect pI to differ from Expasy ProtParam by ~0.05–0.15 for this reason. Do not pretend to parity we do not have.
+† Bjellqvist's terminal values **depend on the terminal residue**. N-terminal: A 7.59, M 7.0, S 6.93, P 8.36, T 6.82, V 7.44, E 7.7, any other 7.5. C-terminal carboxyl: D 4.55, E 4.75, any other 3.55. This is the table in Biopython's `Bio.SeqUtils.IsoelectricPoint`, and pI must agree with it to 0.01 (above 4.05, where its search starts). (Amended December 2026: this said the EMBOSS termini should be used with the Bjellqvist side chains, and the code used 9.6, which put human myoglobin at 7.71 instead of 7.14.)
+
+‡ Lehninger: we apply the EMBOSS terminal values. **Open, December 2026:** the code does not; it uses 9.69 and 2.34 for this set. Neither has been checked against the textbook.
 
 All other residues (A F G I L M N P Q S T V W) have `q = 0` at every pH. Store the table as a 26-entry `Float32Array` indexed by `charCodeAt(0) - 65`, with `NaN` for non-residue codes.
 
@@ -2034,7 +2036,7 @@ A column is not a chain end, so **per-column pI excludes termini entirely** and 
 
 On hover over a row label, render a 120 × 32 px sparkline of `Z` sampled at **pH 0 to 14 in 0.25 steps (57 points)**, with a horizontal zero rule, the zero crossing marked, and the current slider pH marked as a vertical line. This is the cheapest possible way to make pI legible as a physical quantity rather than a number.
 
-**Validate against** EMBOSS `iep` (EMBOSS set, ±0.05) and Expasy Compute pI/Mw (Bjellqvist set, ±0.15 — the gap is the position-dependent N-terminus we do not model, and the discrepancy must be documented, not hidden).
+**Validate against** EMBOSS `iep` (EMBOSS set, ±0.05) and Biopython (Bjellqvist set, ±0.01).
 
 Per-column pI for a large alignment goes to the Worker. Per-sequence pI is cheap enough to compute for every row on load.
 
@@ -2560,7 +2562,7 @@ Ship all of these. They are table stakes — users arrive with Jalview and Clust
 
 | Scheme | Alphabet | Kind | Encodes | Notes |
 |---|---|---|---|---|
-| **ClustalX** | protein | conditional categorical | residue group, gated by a per-column consensus condition | the default protein scheme; the one everyone recognises |
+| **ClustalX** | protein | conditional categorical | residue group, gated by a per-column consensus condition | the default protein scheme; the one everyone recognises. **Not built:** both versions ship the ungated palette, labelled "Clustal residue colours (fixed)" |
 | **Zappo** | protein | categorical | physicochemical class | 7 classes, high contrast |
 | **Taylor** | protein | categorical | Taylor's amino-acid property wheel | 20 distinct hues; transcribe from source, do not hand-type |
 | **Hydrophobicity** | protein | data-driven | Kyte–Doolittle (or the active scale, §10.3) | diverging, zero-anchored |

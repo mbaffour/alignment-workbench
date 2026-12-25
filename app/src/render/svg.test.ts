@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { alignmentToSVG } from "./svg";
+import { alignmentToSVG, effectivePngScale } from "./svg";
 
 const ROWS = [
   { id: "seq1", seq: "MVLSPAD-KTN" },
@@ -37,18 +37,36 @@ describe("alignmentToSVG", () => {
     expect(svg).toContain("#80a0f0"); // hydrophobic residues are blue in ClustalX
   });
 
-  it("colours nucleotides with the nucleotide scheme", () => {
-    const dna = [{ id: "a", seq: "ACGT" }, { id: "b", seq: "ACGT" }];
-    const { svg } = alignmentToSVG(dna, {
+  it("colours nucleotides with the Jalview nucleotide scheme (AW-4)", () => {
+    // Verified against jalview.org/help/html/colourSchemes/nucleotide.html. C and T were
+    // transposed here, and the previous version of this test asserted the transposition.
+    const each = (seq: string) => alignmentToSVG([{ id: "a", seq }, { id: "b", seq }], {
       isProtein: false, scheme: "nucleotide", conservation: Float32Array.from([1, 1, 1, 1]),
-    });
-    expect(svg).toContain("#64f73f"); // A green
-    expect(svg).toContain("#3c88ee"); // C blue
+    }).svg;
+    expect(each("AAAA")).toContain("#64f73f"); // A green
+    expect(each("CCCC")).toContain("#ffb340"); // C orange
+    expect(each("GGGG")).toContain("#eb413c"); // G red
+    expect(each("TTTT")).toContain("#3c88ee"); // T blue
+    expect(each("UUUU")).toContain("#3c88ee"); // U blue, as T
+    expect(each("CCCC")).not.toContain("#3c88ee");
+    expect(each("TTTT")).not.toContain("#ffb340");
   });
 
   it("supports the Zappo and Taylor schemes", () => {
     expect(alignmentToSVG(ROWS, { ...base, scheme: "zappo" }).svg).toContain("#ffafaf");
     expect(alignmentToSVG(ROWS, { ...base, scheme: "taylor" }).svg).toContain("#ccff00");
+  });
+
+  it("puts histidine in Zappo's positive group, with K and R (AW-3)", () => {
+    const zappo = (seq: string) =>
+      alignmentToSVG([{ id: "a", seq }], { ...base, scheme: "zappo",
+        conservation: Float32Array.from(new Array(seq.length).fill(1)) }).svg;
+    expect(zappo("HHH")).toContain("#6464ff"); // positive: blue, as K and R
+    expect(zappo("KKK")).toContain("#6464ff");
+    expect(zappo("RRR")).toContain("#6464ff");
+    expect(zappo("HHH")).not.toContain("#ff0000"); // not the D/E negative red
+    expect(zappo("DDD")).toContain("#ff0000");
+    expect(zappo("EEE")).toContain("#ff0000");
   });
 
   it("colours by conservation when asked, producing viridis rgb() fills", () => {
@@ -168,5 +186,22 @@ describe("tracks and consensus", () => {
       consensusFraction: Float32Array.from(Array(11).fill(1)),
     });
     expect(svg).toContain("consensus");
+  });
+});
+
+describe("PNG resolution cap is reported, not hidden (AW-18)", () => {
+  it("returns the requested scale when it fits inside the canvas limit", () => {
+    expect(effectivePngScale(1000, 800, 600)).toEqual({ scale: 6.25, capped: false });
+  });
+
+  it("caps and says so when the canvas would exceed the browser limit", () => {
+    const r = effectivePngScale(4000, 1000, 600);
+    expect(r.capped).toBe(true);
+    expect(r.scale).toBeCloseTo(4, 6); // 16000 / 4000
+    expect(Math.round(r.scale * 96)).toBe(384); // the dpi the file must be named after
+  });
+
+  it("caps on whichever dimension binds first", () => {
+    expect(effectivePngScale(1000, 8000, 600).scale).toBeCloseTo(2, 6);
   });
 });
